@@ -119,6 +119,8 @@ export default function MachineRoot() {
   useEffect(() => {
     const el = screenRef.current;
     if (!el) return;
+    let release: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
 
     const point = (touch: Touch) => {
       const rect = el.getBoundingClientRect();
@@ -134,16 +136,22 @@ export default function MachineRoot() {
       const t = event.touches[0];
       if (!t) return;
       event.preventDefault();
-      touchRef.current = {
+      event.stopPropagation();
+      clearTimeout(release);
+      vm.touchButton(false);
+      touchRef.current ??= {
         x: t.clientX,
         y: t.clientY,
         moved: false,
-        held: event.touches.length > 1,
+        held: false,
       };
       point(t);
       // A second finger holds the button down: two-finger drag moves
       // windows, one-finger drag just moves the cursor.
-      if (event.touches.length > 1) vm.touchButton(true);
+      if (event.touches.length > 1) {
+        touchRef.current.held = true;
+        vm.touchButton(true);
+      }
     };
 
     const onMove = (event: TouchEvent) => {
@@ -151,25 +159,29 @@ export default function MachineRoot() {
       const s = touchRef.current;
       if (!t || !s) return;
       event.preventDefault();
+      event.stopPropagation();
       point(t);
-      if (Math.abs(t.clientX - s.x) > 2 || Math.abs(t.clientY - s.y) > 2) {
+      if (Math.hypot(t.clientX - s.x, t.clientY - s.y) > 10) {
         s.moved = true;
       }
-      s.x = t.clientX;
-      s.y = t.clientY;
     };
 
     const onEnd = (event: TouchEvent) => {
       const s = touchRef.current;
       if (!s) return;
       event.preventDefault();
-      if (event.touches.length === 0) {
-        if (s.held) {
+      // Our scaled coordinates already reached the guest. Do not let v86's
+      // window-level touch adapter send a second, unscaled mouse movement.
+      event.stopPropagation();
+      if (event.touches.length === 0 || event.type === "touchcancel") {
+        if (s.held || event.type === "touchcancel") {
           vm.touchButton(false);
         } else if (!s.moved) {
           // A tap: press and release where the cursor already is.
-          vm.touchButton(true);
-          setTimeout(() => vm.touchButton(false), 60);
+          void vm.touchButton(true).then(() => {
+            if (!disposed)
+              release = setTimeout(() => void vm.touchButton(false), 60);
+          });
         }
         touchRef.current = null;
       }
@@ -184,6 +196,10 @@ export default function MachineRoot() {
       el.removeEventListener("touchmove", onMove);
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onEnd);
+      disposed = true;
+      clearTimeout(release);
+      touchRef.current = null;
+      vm.touchButton(false);
     };
   }, []);
 

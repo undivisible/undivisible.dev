@@ -261,6 +261,9 @@
 /* Preserve the framebuffer aspect ratio when a window resizes after boot. */
 .machine-screen canvas {
   @apply block w-full h-full;
+  /* v86 writes smaller inline dimensions at fractional device pixel ratios. */
+  width: 100% !important;
+  height: 100% !important;
   object-fit: contain;
   image-rendering: pixelated;
   image-rendering: crisp-edges;

@@ -114,6 +114,7 @@ class VmManager {
   private cursorX = 0;
   private cursorY = 0;
   private cursorSeeded = false;
+  private touchQueue: Promise<void> = Promise.resolve();
 
   get running(): boolean {
     return this.emulator !== null;
@@ -278,6 +279,10 @@ class VmManager {
           // The desktop drew its first frame — now it's ready, not merely
           // when the emulator started (that still shows the boot log).
           if (line.includes("@@desktop")) {
+            // undeskd initializes its cursor at the framebuffer center.
+            this.cursorX = Math.trunc(this.guestW / 2);
+            this.cursorY = Math.trunc(this.guestH / 2);
+            this.cursorSeeded = true;
             if (this.albumCommand) emulator.serial0_send(this.albumCommand);
             if (this.trackCommand) emulator.serial0_send(this.trackCommand);
             clearTimeout(this.startupTimeout);
@@ -381,6 +386,7 @@ class VmManager {
     this.openListener = null;
     this.serialLine = "";
     this.cursorSeeded = false;
+    this.touchQueue = Promise.resolve();
     this.keyboardCaptured = false;
     this.emit({ message: "cold", percent: null, ready: false, stage: "cold" });
   }
@@ -429,6 +435,7 @@ class VmManager {
     if (!this.emulator) return false;
     try {
       await this.emulator.lock_mouse();
+      this.cursorSeeded = false;
       return true;
     } catch {
       return false;
@@ -447,20 +454,38 @@ class VmManager {
     this.sendGuestDelta(dx, dy);
   }
 
-  touchAt(xCss: number, yCss: number, rectW: number, rectH: number): void {
+  touchAt(
+    xCss: number,
+    yCss: number,
+    rectW: number,
+    rectH: number,
+  ): Promise<void> {
     const to = cssToGuest(xCss, yCss, rectW, rectH, this.guestW, this.guestH);
-    if (!this.cursorSeeded) {
-      this.sendGuestDelta(-this.guestW, -this.guestH);
-      this.sendGuestDelta(to.x, to.y);
+    return this.queueTouch(async () => {
+      if (!this.cursorSeeded) {
+        const emulator = this.emulator;
+        this.sendGuestDelta(-this.guestW, -this.guestH);
+        // Let the guest clamp the reset before sending the target. Linux
+        // otherwise combines both movements and clamps their sum instead.
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (this.emulator !== emulator) return;
+        this.cursorX = 0;
+        this.cursorY = 0;
+        this.cursorSeeded = true;
+      }
+      const { dx, dy } = guestDelta({ x: this.cursorX, y: this.cursorY }, to);
       this.cursorX = to.x;
       this.cursorY = to.y;
-      this.cursorSeeded = true;
-      return;
-    }
-    const { dx, dy } = guestDelta({ x: this.cursorX, y: this.cursorY }, to);
-    this.cursorX = to.x;
-    this.cursorY = to.y;
-    this.sendGuestDelta(dx, dy);
+      this.sendGuestDelta(dx, dy);
+    });
+  }
+
+  private queueTouch(action: () => void | Promise<void>): Promise<void> {
+    const emulator = this.emulator;
+    this.touchQueue = this.touchQueue.then(() => {
+      if (emulator && this.emulator === emulator) return action();
+    });
+    return this.touchQueue;
   }
 
   private sendGuestDelta(dx: number, dy: number): void {
@@ -468,13 +493,23 @@ class VmManager {
     // v86 drops relative deltas unless it believes the pointer is locked —
     // touch never locks, so claim it. The guest inverts y (PS/2: up is +).
     this.emulator?.bus.send("mouse-pointer-lock", true);
-    this.emulator?.bus.send("mouse-delta", [dx, -dy]);
+    // Linux's /dev/input/mice exposes signed-byte deltas. Large touch jumps
+    // must reach it as separate packets instead of overflowing a PS/2 packet.
+    while (dx !== 0 || dy !== 0) {
+      const x = Math.max(-127, Math.min(127, dx));
+      const y = Math.max(-127, Math.min(127, dy));
+      this.emulator?.bus.send("mouse-delta", [x, -y]);
+      dx -= x;
+      dy -= y;
+    }
   }
 
   /** Press or release the machine's left mouse button (taps, drags). */
-  touchButton(down: boolean): void {
-    this.emulator?.bus.send("mouse-pointer-lock", true);
-    this.emulator?.bus.send("mouse-click", [down, false, false]);
+  touchButton(down: boolean): Promise<void> {
+    return this.queueTouch(() => {
+      this.emulator?.bus.send("mouse-pointer-lock", true);
+      this.emulator?.bus.send("mouse-click", [down, false, false]);
+    });
   }
 
   /** The in-machine browsers own the keyboard and have no quit key — this
