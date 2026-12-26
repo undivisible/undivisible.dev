@@ -79,6 +79,19 @@ export class Store {
         expires_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS sessions_identity ON sessions (identity);
+      CREATE TABLE IF NOT EXISTS ethereum_challenges (
+        id TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS ethereum_devices (
+        token_hash TEXT PRIMARY KEY,
+        certificate TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS ethereum_identities (
+        identity TEXT PRIMARY KEY,
+        address TEXT NOT NULL UNIQUE
+      );
     `);
   }
 
@@ -189,6 +202,9 @@ export class Store {
   }
 
   deleteSession(tokenHash: string): void {
+    this.db
+      .query("DELETE FROM ethereum_devices WHERE token_hash = ?")
+      .run(tokenHash);
     this.db.query("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
   }
 
@@ -201,7 +217,77 @@ export class Store {
   }
 
   deleteExpiredSessions(now: number): void {
+    this.db
+      .query(
+        "DELETE FROM ethereum_devices WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ?)",
+      )
+      .run(now);
     this.db.query("DELETE FROM sessions WHERE expires_at <= ?").run(now);
+  }
+
+  saveEthereumChallenge(
+    id: string,
+    value: string,
+    expiresAt: number,
+    now: number,
+  ): boolean {
+    this.db
+      .query("DELETE FROM ethereum_challenges WHERE expires_at <= ?")
+      .run(now);
+    const row = this.db
+      .query("SELECT COUNT(*) AS count FROM ethereum_challenges")
+      .get() as { count: number };
+    if (row.count >= 10_000) return false;
+    this.db
+      .query(
+        "INSERT INTO ethereum_challenges (id, value, expires_at) VALUES (?, ?, ?)",
+      )
+      .run(id, value, expiresAt);
+    return true;
+  }
+
+  takeEthereumChallenge(id: string): string | null {
+    return this.db.transaction(() => {
+      const row = this.db
+        .query("SELECT value FROM ethereum_challenges WHERE id = ?")
+        .get(id) as { value: string } | null;
+      this.db.query("DELETE FROM ethereum_challenges WHERE id = ?").run(id);
+      return row?.value ?? null;
+    })();
+  }
+
+  createEthereumSession(
+    session: StoredSession,
+    certificate: string,
+    address: string,
+  ): void {
+    this.db.transaction(() => {
+      this.createSession(session);
+      this.db
+        .query(
+          "INSERT INTO ethereum_devices (token_hash, certificate) VALUES (?, ?)",
+        )
+        .run(session.tokenHash, certificate);
+      this.db
+        .query(
+          "INSERT INTO ethereum_identities (identity, address) VALUES (?, ?) ON CONFLICT(identity) DO NOTHING",
+        )
+        .run(session.identity, address);
+    })();
+  }
+
+  ethereumCertificate(tokenHash: string): string | null {
+    const row = this.db
+      .query("SELECT certificate FROM ethereum_devices WHERE token_hash = ?")
+      .get(tokenHash) as { certificate: string } | null;
+    return row?.certificate ?? null;
+  }
+
+  ethereumAddress(identity: string): string | null {
+    const row = this.db
+      .query("SELECT address FROM ethereum_identities WHERE identity = ?")
+      .get(identity) as { address: string } | null;
+    return row?.address ?? null;
   }
 
   close(): void {

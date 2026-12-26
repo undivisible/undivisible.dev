@@ -48,6 +48,8 @@
     "@tschk/moonshine-router": "^0.4.0",
     "@tschk/moonshine-server": "^0.4.0",
     "cbor2": "1.12.0",
-    "motion": "^12.38.0"
+    "motion": "^12.38.0",
+    "viem": "^2.58.15",
+    "zod": "catalog:"
   }
 }

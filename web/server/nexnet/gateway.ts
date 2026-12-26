@@ -1,5 +1,7 @@
 // Adapted from tschk/nexnet, ISC. See vendor/LICENSE and vendor/README.md.
 import { createHash, randomBytes } from "node:crypto";
+import { getAddress, isAddress, isHex, verifyMessage } from "viem";
+import { createSiweMessage } from "viem/siwe";
 
 import type {
   ChainApiClient,
@@ -248,6 +250,10 @@ export class Gateway {
       return this.issueChallenge(req, ip);
     if (method === "POST" && pathname === "/v1/auth/verify")
       return this.verifyChallenge(req, ip);
+    if (method === "POST" && pathname === "/v1/auth/ethereum/challenge")
+      return this.issueEthereumChallenge(req, ip);
+    if (method === "POST" && pathname === "/v1/auth/ethereum/verify")
+      return this.verifyEthereumChallenge(req, ip);
     if (method === "POST" && pathname === "/v1/auth/logout")
       return this.logout(req);
     if (method === "GET" && pathname === "/v1/session")
@@ -271,6 +277,7 @@ export class Gateway {
       methods: METHODS.filter(
         (method) => method !== "passkey" || this.config.rpId !== null,
       ),
+      externalWallets: ["ethereum-eoa"],
       rpId: this.config.rpId,
       ownerConfigured: this.config.ownerIdentity !== null,
       channels: Object.values(CHANNELS).map((policy) => ({
@@ -525,6 +532,162 @@ export class Gateway {
     });
   }
 
+  private async issueEthereumChallenge(
+    req: Request,
+    ip: string,
+  ): Promise<Response> {
+    this.limit(this.challengeLimit, ip);
+    const input = await this.body(req);
+    if (typeof input.address !== "string" || !isAddress(input.address)) {
+      throw new WireError("Invalid wallet address");
+    }
+    const address = getAddress(input.address);
+    const chainId = safeInteger(input.chainId, "chainId");
+    if (chainId === 0) throw new WireError("Invalid chainId");
+    const now = this.now();
+    const identity = createHash("sha256")
+      .update(`nexnet ethereum eoa identity v1:${address.toLowerCase()}`)
+      .digest("hex");
+    const certificate: DeviceCertificate = {
+      accountId: hexBytes(identity, 32, "identity"),
+      deviceId: hexBytes(input.deviceId, 32, "deviceId"),
+      deviceSigningPublicKey: hexBytes(input.signingKey, 32, "signingKey"),
+      deviceEncryptionPublicKey: hexBytes(
+        input.encryptionKey,
+        32,
+        "encryptionKey",
+      ),
+      issuedAt: now,
+      expiresAt: now + Math.min(11 * 60 * 60_000, this.config.sessionMaxMs),
+      capabilities: CAPABILITY_POST,
+      rootSignature: new Uint8Array(64),
+    };
+    const serialized = certificateToJson(certificate);
+    const commitment = createHash("sha256")
+      .update(JSON.stringify(serialized))
+      .digest("hex");
+    const id = randomBytes(16).toString("hex");
+    const expiresAt = now + CHALLENGE_TTL_MS;
+    const audience = new URL(this.config.audience);
+    const message = createSiweMessage({
+      domain: audience.host,
+      address,
+      statement:
+        "Sign in to Nexnet. Authorize this temporary posting session. No transaction or token approval.",
+      uri: audience.origin,
+      version: "1",
+      chainId,
+      nonce: randomBytes(16).toString("hex"),
+      issuedAt: new Date(now),
+      expirationTime: new Date(expiresAt),
+      resources: [`urn:nexnet:certificate:sha256:${commitment}`],
+    });
+    if (
+      !this.store.saveEthereumChallenge(
+        id,
+        JSON.stringify({
+          address,
+          message,
+          certificate: serialized,
+          expiresAt,
+        }),
+        expiresAt,
+        now,
+      )
+    ) {
+      throw new HttpError(503, "unavailable", "Too many pending sign-ins");
+    }
+    return json({ challengeId: id, message, certificate: serialized });
+  }
+
+  private async verifyEthereumChallenge(
+    req: Request,
+    ip: string,
+  ): Promise<Response> {
+    this.limit(this.challengeLimit, ip);
+    const input = await this.body(req);
+    if (
+      typeof input.challengeId !== "string" ||
+      !/^[0-9a-f]{32}$/.test(input.challengeId)
+    ) {
+      throw new WireError("Invalid challengeId");
+    }
+    const stored = this.store.takeEthereumChallenge(input.challengeId);
+    if (!stored)
+      throw new HttpError(
+        401,
+        "unauthenticated",
+        "Challenge is unknown, used or expired",
+      );
+    const challenge = record(JSON.parse(stored), "challenge");
+    const certificate = certificateFromJson(challenge.certificate);
+    const now = this.now();
+    if (safeInteger(challenge.expiresAt, "expiresAt") <= now) {
+      throw new HttpError(401, "unauthenticated", "Sign-in challenge expired");
+    }
+    this.checkCertificateWindow(certificate, now);
+    const { address, message } = challenge;
+    if (
+      typeof address !== "string" ||
+      !isAddress(address) ||
+      typeof message !== "string"
+    ) {
+      throw new WireError("Invalid stored wallet challenge");
+    }
+    if (
+      typeof input.signature !== "string" ||
+      !isHex(input.signature) ||
+      input.signature.length > 132
+    ) {
+      throw new WireError("Invalid wallet signature");
+    }
+    let verified = false;
+    try {
+      verified = await verifyMessage({
+        address,
+        message,
+        signature: input.signature,
+      });
+    } catch {
+      // Invalid signatures do not create sessions.
+    }
+    const deviceSignature = base64UrlBytes(
+      input.deviceSignature,
+      "deviceSignature",
+      64,
+    );
+    if (
+      !verified ||
+      deviceSignature.length !== 64 ||
+      !verify(
+        certificate.deviceSigningPublicKey,
+        new TextEncoder().encode(message),
+        deviceSignature,
+      )
+    ) {
+      throw new HttpError(
+        401,
+        "unauthenticated",
+        "Wallet or device signature is invalid",
+      );
+    }
+    const token = randomBytes(32).toString("base64url");
+    const session: StoredSession = {
+      tokenHash: hashToken(token),
+      identity: toHex(certificate.accountId),
+      device: toHex(certificate.deviceId),
+      method: "ethereum",
+      expiresAt: certificate.expiresAt,
+    };
+    this.store.deleteExpiredSessions(now);
+    this.store.createEthereumSession(
+      session,
+      JSON.stringify(certificateToJson(certificate)),
+      address,
+    );
+    return json({ token, address, ...this.describeSession(session) }, 201);
+  }
+
   private pruneChallenges(now: number): void {
     for (const [id, challenge] of this.challenges) {
       if (challenge.expiresAt <= now) this.challenges.delete(id);
@@ -729,10 +892,19 @@ export class Gateway {
       this.endSession(tokenHash);
       throw new HttpError(401, "unauthenticated", "Session expired");
     }
-    const certificate = await this.chain.resolveDeviceCertificate(
-      hexBytes(session.identity, 32, "identity"),
-      hexBytes(session.device, 32, "device"),
-    );
+    const external =
+      session.method === "ethereum"
+        ? this.store.ethereumCertificate(tokenHash)
+        : null;
+    const certificate =
+      session.method === "ethereum"
+        ? external
+          ? certificateFromJson(JSON.parse(external))
+          : null
+        : await this.chain.resolveDeviceCertificate(
+            hexBytes(session.identity, 32, "identity"),
+            hexBytes(session.device, 32, "device"),
+          );
     if (!certificate) {
       this.endSession(tokenHash);
       throw new HttpError(
@@ -757,6 +929,7 @@ export class Gateway {
     );
     return json({
       ...this.describeSession(session),
+      address: this.store.ethereumAddress(session.identity),
       short: shortIdentity(session.identity),
       username: identity?.username ?? null,
     });
@@ -766,12 +939,15 @@ export class Gateway {
     const identity = await this.chain.getIdentity(
       hexBytes(row.identity, 32, "identity"),
     );
+    const address = this.store.ethereumAddress(row.identity);
     return {
       id: row.eventId,
       channel: row.channel,
       author: {
         id: row.identity,
-        short: shortIdentity(row.identity),
+        short: address
+          ? `${address.slice(0, 8)}…${address.slice(-4)}`
+          : shortIdentity(row.identity),
         username: identity?.username ?? null,
       },
       body: row.body,
