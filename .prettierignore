@@ -4,3 +4,4 @@ web/dist/
 web/out/
 web/src/data/readme-projects.generated.ts
 web/src/data/resume-from-markdown.generated.ts
+web/public/nexnet/chain-bridge.js

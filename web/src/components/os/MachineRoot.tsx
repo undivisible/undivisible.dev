@@ -28,11 +28,11 @@ export default function MachineRoot() {
   const [skipped, setSkipped] = useState(false);
   const [introMounted, setIntroMounted] = useState(true);
   const [mobileLine, setMobileLine] = useState("");
+  const [mobileSending, setMobileSending] = useState(false);
   const [coarse, setCoarse] = useState(false);
   const [askedUrl, setAskedUrl] = useState<string | null>(null);
   const [resumed, setResumed] = useState(false);
   const [mouseUnavailable, setMouseUnavailable] = useState(false);
-  const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
   const touchRef = useRef<{
     x: number;
     y: number;
@@ -255,7 +255,11 @@ export default function MachineRoot() {
           className="machine-mobile-input"
           onSubmit={(event) => {
             event.preventDefault();
-            void vm.typeText(`${mobileLine}\n`);
+            if (mobileSending) return;
+            setMobileSending(true);
+            void vm
+              .typeText(mobileLine, true)
+              .finally(() => setMobileSending(false));
             setMobileLine("");
           }}
         >
@@ -264,7 +268,7 @@ export default function MachineRoot() {
             onChange={(event) => setMobileLine(event.target.value)}
             placeholder="Type a command"
             aria-label="machine keyboard"
-            disabled={!progress.ready}
+            disabled={!progress.ready || mobileSending}
             autoCapitalize="off"
             autoComplete="off"
             spellCheck={false}
@@ -272,7 +276,7 @@ export default function MachineRoot() {
           <button
             type="submit"
             aria-label="Send command"
-            disabled={!progress.ready}
+            disabled={!progress.ready || mobileSending}
           >
             ⏎
           </button>
@@ -329,33 +333,6 @@ export default function MachineRoot() {
             >
               softwarecorporation/alpenglow
             </a>
-          </span>
-          <span className="machine-foot-hint">
-            Nexnet: type <code>nexnet</code> in the launcher. Read Updates and
-            Public chat; create an identity and sign in on the Identity page
-            (3). Press q outside the editor or Ctrl+C to return to the desktop.{" "}
-            <button
-              type="button"
-              className="machine-foot-escape"
-              disabled={!progress.ready || !vm.nexnetPasskeyAvailable()}
-              onClick={() => {
-                setPasskeyNote("waiting for your authenticator…");
-                vm.registerNexnetPasskey().then(
-                  () =>
-                    setPasskeyNote(
-                      "passkey added; restart nexnet to pick it on the Identity page",
-                    ),
-                  (error: unknown) =>
-                    setPasskeyNote(
-                      error instanceof Error ? error.message : "passkey failed",
-                    ),
-                );
-              }}
-              title="Register a passkey for your Nexnet identity (create the identity in the terminal first)"
-            >
-              add a passkey
-            </button>
-            {passkeyNote ? <span role="status"> {passkeyNote}</span> : null}
           </span>
           <span className="machine-foot-hint">
             Type to launch · Escape releases the mouse · Tab switches windows ·{" "}

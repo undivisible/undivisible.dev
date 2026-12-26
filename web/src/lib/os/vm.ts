@@ -392,12 +392,18 @@ class VmManager {
   }
 
   /** Types into the machine's PS/2 keyboard — for touch keyboards. */
-  async typeText(text: string): Promise<void> {
+  async typeText(text: string, submit = false): Promise<void> {
     const emulator = this.emulator;
     if (!emulator || !this.ready) return;
     emulator.keyboard_set_enabled(true);
     try {
       await emulator.keyboard_send_text(text);
+      if (submit) {
+        // Keep the submit key outside the guest terminal's paste burst.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (this.emulator === emulator && this.ready)
+          await emulator.keyboard_send_text("\n");
+      }
     } finally {
       if (this.emulator === emulator)
         emulator.keyboard_set_enabled(this.keyboardCaptured);
@@ -407,15 +413,6 @@ class VmManager {
   captureKeyboard(enabled: boolean): void {
     this.keyboardCaptured = enabled;
     this.emulator?.keyboard_set_enabled(enabled);
-  }
-
-  nexnetPasskeyAvailable(): boolean {
-    return this.nexnet?.passkeySupported() ?? false;
-  }
-
-  async registerNexnetPasskey(): Promise<void> {
-    if (!this.nexnet) throw new Error("The machine is not running");
-    await this.nexnet.registerPasskey();
   }
 
   /** Ctrl+C for touch users: exit a console app or interrupt its command. */

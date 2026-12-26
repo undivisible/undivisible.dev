@@ -1,39 +1,35 @@
+import { createWalletAgent } from "./wallet-agent";
+import { z } from "zod";
+
+const chainRuntime = z.object({
+  createBrowserChainBridge: z
+    .function()
+    .args(
+      z.object({ url: z.string(), genesis: z.string() }),
+      z.function().args(z.string()).returns(z.void()),
+    )
+    .returns(
+      z.promise(
+        z.object({
+          feed: z.function().args(z.instanceof(Uint8Array)).returns(z.void()),
+          close: z.function().args().returns(z.void()),
+        }),
+      ),
+    ),
+});
+
 export type NexnetEmulator = {
   add_listener(name: string, handler: (arg: unknown) => void): void;
   bus: { send(name: string, data: unknown): void };
 };
 
-type BridgeModule = {
-  createBridge(
-    options: { gatewayUrl: string | null },
-    send: (frame: string) => void,
-  ): {
-    feed(bytes: Uint8Array): void;
-    registerPasskey(): Promise<void>;
-    passkeySupported(): boolean;
-    hasWallet(): Promise<boolean>;
-    close(): void;
-  };
-};
-
-export type NexnetBridge = {
-  registerPasskey(): Promise<void>;
-  passkeySupported(): boolean;
-  hasWallet(): Promise<boolean>;
-  close(): void;
-};
-
-const CHUNK = 512;
-const CHUNK_GAP_MS = 2;
+export type NexnetBridge = { close(): void };
 
 export function nexnetGatewayUrl(
   configured: string | undefined,
   location: Pick<Location, "hostname" | "search" | "origin">,
 ): string | null {
-  const local =
-    location.hostname === "localhost" ||
-    location.hostname === "127.0.0.1" ||
-    location.hostname === "[::1]";
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const override = local
     ? new URLSearchParams(location.search).get("nexnet")
     : null;
@@ -41,21 +37,13 @@ export function nexnetGatewayUrl(
   if (!value) return null;
   try {
     const url = new URL(value);
-    const loopback =
-      url.hostname === "localhost" ||
-      url.hostname === "127.0.0.1" ||
-      url.hostname === "[::1]";
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
       return null;
-    }
     return url.origin;
   } catch {
     return null;
   }
-}
-
-function loadModule(url: string): Promise<unknown> {
-  return import(/* @vite-ignore */ url);
 }
 
 export async function attachNexnetBridge(
@@ -63,33 +51,118 @@ export async function attachNexnetBridge(
   gatewayUrl: string | null,
   isCurrent: () => boolean,
 ): Promise<NexnetBridge | null> {
-  const module = (await loadModule("/nexnet/bridge.js")) as BridgeModule;
   if (!isCurrent()) return null;
   const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
   const queue: Uint8Array[] = [];
+  let guestLine = "";
   let pumping = false;
-  const pump = () => {
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let agent: { feed(bytes: Uint8Array): void; close(): void } | null = null;
+  const waiting: Uint8Array[] = [];
+  let waitingBytes = 0;
+  let overflow = false;
+  function pump() {
     const next = queue.shift();
-    if (!next || !isCurrent()) {
+    if (!next || closed || !isCurrent()) {
       queue.length = 0;
       pumping = false;
       return;
     }
     emulator.bus.send("virtio-console0-input-bytes", next);
-    setTimeout(pump, CHUNK_GAP_MS);
-  };
-  const bridge = module.createBridge({ gatewayUrl }, (frame) => {
+    timer = setTimeout(pump, 2);
+  }
+  const send = (frame: string) => {
+    if (closed || !isCurrent()) return;
     const bytes = encoder.encode(frame);
-    for (let at = 0; at < bytes.length; at += CHUNK) {
-      queue.push(bytes.slice(at, at + CHUNK));
-    }
+    for (let at = 0; at < bytes.length; at += 512)
+      queue.push(bytes.slice(at, at + 512));
     if (!pumping) {
       pumping = true;
       pump();
     }
-  });
+  };
   emulator.add_listener("virtio-console0-output-bytes", (bytes) => {
-    if (bytes instanceof Uint8Array) bridge.feed(bytes);
+    if (closed || !isCurrent() || !(bytes instanceof Uint8Array)) return;
+    if (agent) agent.feed(bytes);
+    else if (!overflow) {
+      waitingBytes += bytes.length;
+      if (waitingBytes > 65_536) {
+        overflow = true;
+        waiting.length = 0;
+      } else waiting.push(bytes.slice());
+    }
   });
-  return bridge;
+  let handleFrame: (frame: unknown) => void = () => undefined;
+  function feedLegacy(bytes: Uint8Array) {
+    guestLine += decoder.decode(bytes, { stream: true });
+    let newline = guestLine.indexOf("\n");
+    while (newline !== -1) {
+      const line = guestLine.slice(0, newline).replace(/\r$/, "");
+      guestLine = guestLine.slice(newline + 1);
+      if (line.startsWith("@@nexnet ")) {
+        try {
+          handleFrame(JSON.parse(line.slice(9)));
+        } catch {
+          /* Ignore malformed serial frames. */
+        }
+      }
+      newline = guestLine.indexOf("\n");
+    }
+    if (guestLine.length > 65_536) guestLine = "";
+  }
+  const chainUrl = process.env.NEXT_PUBLIC_NEXNET_CHAIN_URL;
+  const genesis = process.env.NEXT_PUBLIC_NEXNET_CHAIN_GENESIS;
+  try {
+    if (chainUrl !== undefined || genesis !== undefined) {
+      if (!chainUrl || !genesis)
+        throw new Error(
+          "Set both the Nexnet chain URL and independently pinned genesis",
+        );
+      const moduleUrl = "/nexnet/chain-bridge.js";
+      const loaded: unknown = await import(moduleUrl);
+      agent = await chainRuntime
+        .parse(loaded)
+        .createBrowserChainBridge({ url: chainUrl, genesis }, send);
+    } else {
+      const legacy = createWalletAgent(gatewayUrl, send);
+      handleFrame = (frame) => {
+        void legacy.handle(frame);
+      };
+      agent = { feed: feedLegacy, close: () => legacy.close() };
+    }
+  } catch (error) {
+    const message = `Nexnet chain unavailable: ${error instanceof Error ? error.message.slice(0, 300) : "initialization failed"}`;
+    handleFrame = (frame) => {
+      const request = z
+        .object({ id: z.union([z.number(), z.string()]) })
+        .safeParse(frame);
+      if (request.success)
+        send(
+          `@@nexnet ${JSON.stringify({ id: request.data.id, ok: false, error: { code: "unconfigured", message } })}\n`,
+        );
+    };
+    agent = { feed: feedLegacy, close: () => undefined };
+  }
+  if (!isCurrent()) {
+    closed = true;
+    agent.close();
+    waiting.length = 0;
+    return null;
+  }
+  for (const bytes of waiting) agent.feed(bytes);
+  waiting.length = 0;
+  if (overflow)
+    send(
+      `@@nexnet ${JSON.stringify({ event: "error", code: "invalid", message: "Terminal input exceeded the startup buffer; retry" })}\n`,
+    );
+  return {
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      queue.length = 0;
+      agent.close();
+    },
+  };
 }
