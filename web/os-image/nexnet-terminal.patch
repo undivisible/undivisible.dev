@@ -1,0 +1,1014 @@
+diff --git a/terminal/src/app.rs b/terminal/src/app.rs
+index 3eabb4c..acf88e6 100644
+--- a/terminal/src/app.rs
++++ b/terminal/src/app.rs
+@@ -156,6 +156,9 @@ enum Pending {
+     Hello,
+     State,
+     Create,
++    ForgetLocalData,
++    CopyIdentity,
++    RegisterUsername,
+     Signin(String),
+     Signout,
+     History(Channel),
+@@ -177,6 +180,9 @@ pub struct App {
+     pub quit: bool,
+     pub pane_w: usize,
+     pub pane_h: usize,
++    pub identity_scroll: usize,
++    pub confirm_forget: bool,
++    pub username_draft: Option<Draft>,
+     method: Option<String>,
+     pending: HashMap<u64, Pending>,
+     sent_at: HashMap<u64, std::time::Instant>,
+@@ -218,6 +224,9 @@ impl App {
+             quit: false,
+             pane_w: 80,
+             pane_h: 10,
++            identity_scroll: 0,
++            confirm_forget: false,
++            username_draft: None,
+             method: None,
+             pending: HashMap::new(),
+             sent_at: HashMap::new(),
+@@ -266,8 +275,8 @@ impl App {
+                 return Some(m.clone());
+             }
+         }
+-        if methods.iter().any(|m| m == "wallet") {
+-            return Some(String::from("wallet"));
++        if methods.iter().any(|m| m == "passkey") {
++            return Some(String::from("passkey"));
+         }
+         methods.first().cloned()
+     }
+@@ -280,10 +289,16 @@ impl App {
+         self.page.channel().map(|c| self.draft(c))
+     }
+ 
+-    pub fn pending_signin(&self) -> bool {
+-        self.pending
+-            .values()
+-            .any(|p| matches!(p, Pending::Signin(_)))
++    pub fn pending_account_action(&self) -> bool {
++        self.pending.values().any(|p| {
++            matches!(
++                p,
++                Pending::Signin(_)
++                    | Pending::ForgetLocalData
++                    | Pending::Signout
++                    | Pending::RegisterUsername
++            )
++        })
+     }
+ 
+     pub fn post_in_flight(&self) -> bool {
+@@ -318,7 +333,9 @@ impl App {
+             .iter()
+             .filter(|(id, at)| {
+                 let limit = match self.pending.get(id) {
+-                    Some(Pending::Signin(_) | Pending::Create) => interactive_timeout,
++                    Some(Pending::Signin(_) | Pending::Create | Pending::RegisterUsername) => {
++                        interactive_timeout
++                    }
+                     _ => timeout,
+                 };
+                 now.saturating_duration_since(**at) >= limit
+@@ -429,6 +446,9 @@ impl App {
+ 
+     fn set_state(&mut self, state: State) {
+         self.state = Some(state);
++        if !self.signed_in() {
++            self.username_draft = None;
++        }
+         if self.editing && !self.can_edit(self.page) {
+             self.editing = false;
+         }
+@@ -462,6 +482,27 @@ impl App {
+                 }
+                 Err(_) => self.on_malformed(),
+             },
++            Pending::ForgetLocalData => match protocol::decode::<State>(v) {
++                Ok(s) => {
++                    self.set_state(s);
++                    self.set_status(
++                        "old browser account data removed; extension wallet unchanged",
++                        StatusKind::Ok,
++                    );
++                }
++                Err(_) => self.on_malformed(),
++            },
++            Pending::CopyIdentity => {
++                self.set_status("public ID copied (safe to share)", StatusKind::Ok)
++            }
++            Pending::RegisterUsername => match protocol::decode::<State>(v) {
++                Ok(s) => {
++                    self.set_state(s);
++                    self.username_draft = None;
++                    self.set_status("username finalized on Nexnet", StatusKind::Ok);
++                }
++                Err(_) => self.on_malformed(),
++            },
+             Pending::Signin(method) => match protocol::decode::<State>(v) {
+                 Ok(s) => {
+                     self.set_state(s);
+@@ -512,7 +553,12 @@ impl App {
+         let mut msg = human_error(&e.code, &e.message, is_post);
+         match pending {
+             Pending::Signin(_) => msg = format!("sign-in failed: {msg}"),
++            Pending::ForgetLocalData => msg = format!("removal failed: {msg}"),
++            Pending::CopyIdentity => {
++                msg = String::from("copy blocked: read the full public ID on this page")
++            }
+             Pending::Create => msg = format!("identity creation failed: {msg}"),
++            Pending::RegisterUsername => msg = format!("username not registered: {msg}"),
+             Pending::Signout => msg = format!("sign-out failed: {msg}"),
+             Pending::History(_) => msg = format!("history unavailable: {msg}"),
+             _ => {}
+@@ -524,7 +570,7 @@ impl App {
+     }
+ 
+     pub fn handle_key_at(&mut self, key: KeyEvent, now: std::time::Instant) {
+-        if self.editing && key.kind != KeyEventKind::Release {
++        if (self.editing || self.username_draft.is_some()) && key.kind != KeyEventKind::Release {
+             let burst = self
+                 .last_edit_key
+                 .is_some_and(|at| now.saturating_duration_since(at) < PASTE_GAP);
+@@ -538,6 +584,15 @@ impl App {
+     }
+ 
+     pub fn handle_paste(&mut self, text: &str) {
++        if let Some(draft) = &mut self.username_draft {
++            for c in text.chars().filter(|c| !c.is_control()) {
++                if draft.text.len() + c.len_utf8() > 32 {
++                    break;
++                }
++                draft.insert(c);
++            }
++            return;
++        }
+         if !self.editing {
+             return;
+         }
+@@ -577,7 +632,9 @@ impl App {
+             self.quit = true;
+             return;
+         }
+-        if self.editing {
++        if self.username_draft.is_some() {
++            self.username_key(key, ctrl);
++        } else if self.editing {
+             self.editor_key(key, ctrl);
+         } else {
+             self.nav_key(key, ctrl);
+@@ -716,9 +773,141 @@ impl App {
+         self.set_status("posting", StatusKind::Info);
+     }
+ 
++    fn username_key(&mut self, key: KeyEvent, ctrl: bool) {
++        if key.code == KeyCode::Esc {
++            self.username_draft = None;
++            self.set_status("username registration cancelled", StatusKind::Info);
++            return;
++        }
++        if key.code == KeyCode::Enter {
++            if self.pending_account_action() {
++                return;
++            }
++            let Some(draft) = &self.username_draft else {
++                return;
++            };
++            let username = draft.text.clone();
++            if !(2..=32).contains(&username.len())
++                || !username
++                    .bytes()
++                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
++            {
++                self.set_status(
++                    "username: 2-32 lowercase letters, digits or underscores",
++                    StatusKind::Error,
++                );
++            } else if self.require_connected() && self.signed_in() {
++                self.send(
++                    Request::RegisterUsername { username },
++                    Pending::RegisterUsername,
++                );
++                self.set_status(
++                    "approve username in your wallet; waiting for finality",
++                    StatusKind::Info,
++                );
++            }
++            return;
++        }
++        let Some(draft) = &mut self.username_draft else {
++            return;
++        };
++        match key.code {
++            KeyCode::Char('u') if ctrl => draft.clear(),
++            KeyCode::Char('a') if ctrl => draft.home(),
++            KeyCode::Char('e') if ctrl => draft.end(),
++            KeyCode::Char(c) if !ctrl && draft.text.len() + c.len_utf8() <= 32 => {
++                draft.insert(c);
++            }
++            KeyCode::Backspace => draft.backspace(),
++            KeyCode::Delete => draft.delete(),
++            KeyCode::Left => draft.left(),
++            KeyCode::Right => draft.right(),
++            KeyCode::Home => draft.home(),
++            KeyCode::End => draft.end(),
++            _ => {}
++        }
++    }
++
+     fn identity_key(&mut self, key: KeyEvent) {
++        if self.confirm_forget {
++            match key.code {
++                KeyCode::Char('X') if !self.pending_account_action() => {
++                    self.confirm_forget = false;
++                    self.send(Request::IdentityForget, Pending::ForgetLocalData);
++                    self.set_status("removing old browser account data", StatusKind::Info);
++                }
++                KeyCode::Enter => {}
++                _ => {
++                    self.confirm_forget = false;
++                    self.set_status("removal cancelled", StatusKind::Info);
++                }
++            }
++            return;
++        }
+         match key.code {
++            KeyCode::Char('u') if self.hello.as_ref().is_some_and(|h| h.chain_backed) => {
++                if !self.require_connected() || self.pending_account_action() {
++                    return;
++                }
++                if !self.signed_in() {
++                    self.set_status(
++                        "connect your wallet before claiming a username",
++                        StatusKind::Error,
++                    );
++                } else if self
++                    .state
++                    .as_ref()
++                    .and_then(|s| s.identity.as_ref())
++                    .and_then(|i| i.username.as_ref())
++                    .is_some()
++                {
++                    self.set_status(
++                        "this wallet already owns a username; transfers are disabled",
++                        StatusKind::Info,
++                    );
++                } else {
++                    self.username_draft = Some(Draft::default());
++                    self.set_status(
++                        "claim a public username; account must be seven days old",
++                        StatusKind::Info,
++                    );
++                }
++            }
++            KeyCode::Up => self.identity_scroll = self.identity_scroll.saturating_sub(1),
++            KeyCode::Down => self.identity_scroll = self.identity_scroll.saturating_add(1),
++            KeyCode::PageUp => {
++                self.identity_scroll = self.identity_scroll.saturating_sub(self.pane_h.max(1))
++            }
++            KeyCode::PageDown => {
++                self.identity_scroll = self.identity_scroll.saturating_add(self.pane_h.max(1))
++            }
++            KeyCode::Home => self.identity_scroll = 0,
++            KeyCode::End => self.identity_scroll = usize::MAX,
++            KeyCode::Char('x') if self.hello.as_ref().is_some_and(|h| h.browser_account) => {
++                if self.require_connected() && !self.pending_account_action() {
++                    self.confirm_forget = true;
++                    self.identity_scroll = 0;
++                    self.set_status(
++                        "remove old browser account? type uppercase X to confirm",
++                        StatusKind::Info,
++                    );
++                }
++            }
++            KeyCode::Char('y') | KeyCode::Char('Y')
++                if self.hello.as_ref().is_some_and(|h| h.browser_account) =>
++            {
++                if self.require_connected() {
++                    self.send(Request::IdentityCopy, Pending::CopyIdentity);
++                }
++            }
+             KeyCode::Char('c') | KeyCode::Char('C') => {
++                if self.hello.as_ref().is_some_and(|h| h.browser_account) {
++                    self.set_status(
++                        "press Enter to connect your selected extension wallet",
++                        StatusKind::Info,
++                    );
++                    return;
++                }
+                 if !self.require_connected() {
+                     return;
+                 }
+@@ -731,7 +920,7 @@ impl App {
+             }
+             KeyCode::Char('s') | KeyCode::Char('S') => self.cycle_method(),
+             KeyCode::Enter => {
+-                if !self.require_connected() {
++                if !self.require_connected() || self.pending_account_action() {
+                     return;
+                 }
+                 match self.selected_method() {
+@@ -745,12 +934,17 @@ impl App {
+                         self.set_status(format!("signing in with {method}"), StatusKind::Info);
+                     }
+                     None => {
+-                        self.set_status("the agent offers no sign-in methods", StatusKind::Error)
++                        let message = if self.hello.as_ref().is_some_and(|h| h.browser_account) {
++                            "no wallet detected; install an extension or open in your phone wallet's browser"
++                        } else {
++                            "the agent offers no sign-in methods"
++                        };
++                        self.set_status(message, StatusKind::Error)
+                     }
+                 }
+             }
+             KeyCode::Char('o') | KeyCode::Char('O') => {
+-                if !self.require_connected() {
++                if !self.require_connected() || self.pending_account_action() {
+                     return;
+                 }
+                 if self.signed_in() {
+diff --git a/terminal/src/protocol.rs b/terminal/src/protocol.rs
+index 0dea348..d0c537f 100644
+--- a/terminal/src/protocol.rs
++++ b/terminal/src/protocol.rs
+@@ -41,6 +41,12 @@ pub enum Request {
+     State,
+     #[serde(rename = "identity.create")]
+     IdentityCreate,
++    #[serde(rename = "identity.forget")]
++    IdentityForget,
++    #[serde(rename = "identity.copy")]
++    IdentityCopy,
++    #[serde(rename = "username.register")]
++    RegisterUsername { username: String },
+     #[serde(rename = "signin")]
+     Signin { method: String },
+     #[serde(rename = "signout")]
+@@ -157,6 +163,10 @@ pub struct State {
+     pub session: Option<Session>,
+     #[serde(default)]
+     pub owner: bool,
++    #[serde(rename = "ownerConfigured", default)]
++    pub owner_configured: Option<bool>,
++    #[serde(rename = "walletAddress", default)]
++    pub wallet_address: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+@@ -167,6 +177,10 @@ pub struct Hello {
+     pub protocol: u32,
+     #[serde(default)]
+     pub methods: Vec<String>,
++    #[serde(rename = "browserAccount", default)]
++    pub browser_account: bool,
++    #[serde(rename = "chainBacked", default)]
++    pub chain_backed: bool,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+diff --git a/terminal/src/view.rs b/terminal/src/view.rs
+index 1b25d2c..13a101f 100644
+--- a/terminal/src/view.rs
++++ b/terminal/src/view.rs
+@@ -237,141 +237,279 @@ fn irow_ctx(label: &str, value: &str, tone: Tone) -> TemplateContext {
+     c
+ }
+ 
+-fn identity_rows(app: &App, width: usize) -> Vec<TemplateContext> {
+-    let value_w = width.saturating_sub(14).max(4);
+-    let t = |s: &str| text::truncate_width(&text::sanitize_line(s, 200), value_w);
++fn identity_rows(app: &mut App, width: usize, pane_h: usize) -> Vec<TemplateContext> {
++    let value_w = width.saturating_sub(15).max(1);
+     let mut rows: Vec<(String, String, Tone)> = Vec::new();
+-
+-    let gateway = match (&app.link, &app.state) {
+-        (LinkState::Unconfigured, _) => (String::from("n/a"), Tone::Dim),
+-        (_, None) => (String::from("unknown"), Tone::Dim),
+-        (_, Some(s)) => {
+-            let status = if s.gateway.status.is_empty() {
+-                "unknown"
+-            } else {
+-                s.gateway.status.as_str()
+-            };
+-            let tone = match status {
+-                "online" => Tone::Ok,
+-                "offline" => Tone::Bad,
+-                "unconfigured" => Tone::Warn,
+-                _ => Tone::Dim,
+-            };
+-            let mut v = status.to_string();
+-            if let Some(url) = s.gateway.url.as_deref().filter(|u| !u.is_empty()) {
+-                v.push(' ');
+-                v.push_str(url);
+-            }
+-            (v, tone)
++    let browser = app.hello.as_ref().is_some_and(|h| h.browser_account);
++    let chain = app.hello.as_ref().is_some_and(|h| h.chain_backed);
++    if browser {
++        let identity = app.state.as_ref().and_then(|s| s.identity.as_ref());
++        if app.confirm_forget {
++            rows.push(("remove data?".into(), "Type uppercase X to permanently remove this site's old browser account key. Any other key cancels. Your extension wallet and published posts are not deleted. Old accounts may become inaccessible.".into(), Tone::Warn));
+         }
+-    };
+-    rows.push((String::from("gateway"), gateway.0, gateway.1));
+-
+-    let agent = match (&app.link, &app.hello) {
+-        (LinkState::Unconfigured, _) => (String::from("none configured"), Tone::Warn),
+-        (LinkState::Connected, Some(h)) => {
+-            (format!("{} (protocol {})", h.agent, h.protocol), Tone::Ok)
++        rows.push((
++            "Enter / o".into(),
++            "connect extension wallet / disconnect".into(),
++            Tone::Plain,
++        ));
++        rows.push((
++            "s".into(),
++            format!(
++                "choose wallet: {}",
++                app.selected_method()
++                    .unwrap_or_else(|| "none detected".into())
++            ),
++            Tone::Plain,
++        ));
++        if app.methods().is_empty() {
++            rows.push(("no wallet".into(), "Install an Ethereum wallet extension (MetaMask, Rabby, etc.). On phone, open this site in your wallet app's browser.".into(), Tone::Warn));
+         }
+-        (LinkState::Connected, None) => (String::from("handshaking"), Tone::Warn),
+-        (LinkState::Connecting, _) => (String::from("connecting"), Tone::Warn),
+-        (LinkState::Disconnected { .. }, _) => (String::from("disconnected"), Tone::Bad),
+-    };
+-    rows.push((String::from("agent"), agent.0, agent.1));
+-
+-    let identity = app.state.as_ref().and_then(|s| s.identity.as_ref());
+-    match identity {
+-        Some(i) => {
+-            let mut v = i.short.clone();
+-            if app.owner() {
+-                v.push_str(" [owner]");
+-            }
+-            rows.push((String::from("identity"), v, Tone::Plain));
++        if chain {
++            rows.push(("authority".into(), "Nexnet blockchain. Public posts are permanent and readable by anyone. Never post private information here.".into(), Tone::Warn));
+             rows.push((
+-                String::from("username"),
+-                i.username
+-                    .clone()
+-                    .filter(|u| !u.is_empty())
+-                    .unwrap_or_else(|| String::from("none")),
+-                if i.username.as_deref().is_some_and(|u| !u.is_empty()) {
+-                    Tone::Plain
+-                } else {
+-                    Tone::Dim
+-                },
++                "username".into(),
++                identity
++                    .and_then(|i| i.username.clone())
++                    .unwrap_or_else(|| "not claimed".into()),
++                Tone::Plain,
++            ));
++            rows.push((
++                "u".into(),
++                "claim username on-chain (one per wallet, seven-day account age, no transfers)"
++                    .into(),
++                Tone::Plain,
+             ));
+         }
+-        None => {
+-            rows.push((String::from("identity"), String::from("none"), Tone::Dim));
+-            rows.push((String::from("username"), String::from("none"), Tone::Dim));
++        rows.push((
++            "wallet".into(),
++            app.state
++                .as_ref()
++                .and_then(|s| s.wallet_address.clone())
++                .unwrap_or_else(|| "not connected".into()),
++            Tone::Plain,
++        ));
++        rows.push((
++            "y".into(),
++            "copy full public ID (safe to share)".into(),
++            Tone::Plain,
++        ));
++        rows.push((
++            "identity".into(),
++            identity.map_or("none yet", |i| i.short.as_str()).into(),
++            Tone::Plain,
++        ));
++        if let Some(i) = identity {
++            rows.push(("public ID".into(), i.id.clone(), Tone::Plain));
+         }
+-    }
+-
+-    let session = match app.state.as_ref().and_then(|s| s.session.as_ref()) {
+-        Some(s) => match s.expires_at {
+-            Some(at) => (
+-                format!("{}, expires {}", s.method, text::datetime_utc(at)),
+-                Tone::Ok,
+-            ),
+-            None => (format!("{}, no expiry", s.method), Tone::Ok),
+-        },
+-        None => (String::from("signed out"), Tone::Warn),
+-    };
+-    rows.push((String::from("session"), session.0, session.1));
+-
+-    let selected = app.selected_method();
+-    let methods = app.methods();
+-    let method_line = if methods.is_empty() {
+-        (String::from("none offered"), Tone::Dim)
++        let session = app.state.as_ref().and_then(|s| s.session.as_ref());
++        rows.push((
++            "session".into(),
++            session.map_or("signed out".into(), |s| {
++                format!("signed in with {}", s.method)
++            }),
++            if session.is_some() {
++                Tone::Ok
++            } else {
++                Tone::Warn
++            },
++        ));
++        if let Some(at) = session.and_then(|s| s.expires_at) {
++            rows.push((
++                "sign in again".into(),
++                format!("after {}", text::datetime_utc(at)),
++                Tone::Plain,
++            ));
++        }
++        let signing = if chain {
++            "Your wallet signature authorizes a temporary posting key on Nexnet for up to 11 hours. No Ethereum transaction, token approval or seed phrase is required."
++        } else {
++            "Approve a sign-in message in your wallet. No transaction, token approval or seed phrase required."
++        };
++        rows.push(("signing".into(), signing.into(), Tone::Plain));
++        let owner = if app.owner() {
++            "you can post in Updates and Public"
++        } else if app.state.as_ref().and_then(|s| s.owner_configured) == Some(false) {
++            "no site owner configured; share your full public ID with the site admin"
++        } else if app.signed_in() {
++            "this account is not the site owner; you can post in Public"
++        } else {
++            "sign in to check owner access; Updates is owner-only"
++        };
++        rows.push(("owner access".into(), owner.into(), Tone::Plain));
++        rows.push((
++            "account key".into(),
++            "stays in your extension or phone wallet. The site keeps only a temporary session in memory.".into(),
++            Tone::Plain,
++        ));
++        rows.push(("same account".into(), "Connect the same wallet address on another browser or phone. Reloading signs you out; your wallet identity stays the same.".into(), Tone::Plain));
++        rows.push(("x".into(), "remove old browser account data (asks for confirmation). This cannot delete passkeys saved in your device's password manager.".into(), Tone::Warn));
+     } else {
+-        let parts: Vec<String> = methods
+-            .iter()
+-            .map(|m| {
+-                if Some(m) == selected.as_ref() {
+-                    format!("[{m}]")
++        let gateway = match (&app.link, &app.state) {
++            (LinkState::Unconfigured, _) => (String::from("n/a"), Tone::Dim),
++            (_, None) => (String::from("unknown"), Tone::Dim),
++            (_, Some(s)) => {
++                let status = if s.gateway.status.is_empty() {
++                    "unknown"
+                 } else {
+-                    m.clone()
++                    s.gateway.status.as_str()
++                };
++                let tone = match status {
++                    "online" => Tone::Ok,
++                    "offline" => Tone::Bad,
++                    "unconfigured" => Tone::Warn,
++                    _ => Tone::Dim,
++                };
++                let mut v = status.to_string();
++                if let Some(url) = s.gateway.url.as_deref().filter(|u| !u.is_empty()) {
++                    v.push(' ');
++                    v.push_str(url);
+                 }
+-            })
+-            .collect();
+-        (parts.join("  "), Tone::Plain)
+-    };
+-    rows.push((String::from("method"), method_line.0, method_line.1));
+-    rows.push((String::new(), String::new(), Tone::Plain));
++                (v, tone)
++            }
++        };
++        rows.push((String::from("gateway"), gateway.0, gateway.1));
+ 
+-    let connected = app.is_connected();
+-    let has_identity = identity.is_some();
+-    let signed_in = app.signed_in();
+-    let tone = |ok: bool| if ok { Tone::Plain } else { Tone::Dim };
+-    rows.push((
+-        String::from("c"),
+-        String::from("create identity (only when none)"),
+-        tone(connected && !has_identity),
+-    ));
+-    rows.push((
+-        String::from("s"),
+-        String::from("select sign-in method"),
+-        tone(!methods.is_empty()),
+-    ));
+-    rows.push((
+-        String::from("Enter"),
+-        String::from("sign in with selected method"),
+-        tone(connected && !methods.is_empty()),
+-    ));
+-    rows.push((
+-        String::from("o"),
+-        String::from("sign out"),
+-        tone(connected && signed_in),
+-    ));
++        let agent = match (&app.link, &app.hello) {
++            (LinkState::Unconfigured, _) => (String::from("none configured"), Tone::Warn),
++            (LinkState::Connected, Some(h)) => {
++                (format!("{} (protocol {})", h.agent, h.protocol), Tone::Ok)
++            }
++            (LinkState::Connected, None) => (String::from("handshaking"), Tone::Warn),
++            (LinkState::Connecting, _) => (String::from("connecting"), Tone::Warn),
++            (LinkState::Disconnected { .. }, _) => (String::from("disconnected"), Tone::Bad),
++        };
++        rows.push((String::from("agent"), agent.0, agent.1));
++
++        let identity = app.state.as_ref().and_then(|s| s.identity.as_ref());
++        match identity {
++            Some(i) => {
++                let mut v = i.short.clone();
++                if app.owner() {
++                    v.push_str(" [owner]");
++                }
++                rows.push((String::from("identity"), v, Tone::Plain));
++                rows.push((
++                    String::from("username"),
++                    i.username
++                        .clone()
++                        .filter(|u| !u.is_empty())
++                        .unwrap_or_else(|| String::from("none")),
++                    if i.username.as_deref().is_some_and(|u| !u.is_empty()) {
++                        Tone::Plain
++                    } else {
++                        Tone::Dim
++                    },
++                ));
++            }
++            None => {
++                rows.push((String::from("identity"), String::from("none"), Tone::Dim));
++                rows.push((String::from("username"), String::from("none"), Tone::Dim));
++            }
++        }
+ 
+-    rows.into_iter()
+-        .map(|(l, v, tone)| irow_ctx(&l, &t(&v), tone))
++        let session = match app.state.as_ref().and_then(|s| s.session.as_ref()) {
++            Some(s) => match s.expires_at {
++                Some(at) => (
++                    format!("{}, expires {}", s.method, text::datetime_utc(at)),
++                    Tone::Ok,
++                ),
++                None => (format!("{}, no expiry", s.method), Tone::Ok),
++            },
++            None => (String::from("signed out"), Tone::Warn),
++        };
++        rows.push((String::from("session"), session.0, session.1));
++
++        let selected = app.selected_method();
++        let methods = app.methods();
++        let method_line = if methods.is_empty() {
++            (String::from("none offered"), Tone::Dim)
++        } else {
++            let parts: Vec<String> = methods
++                .iter()
++                .map(|m| {
++                    if Some(m) == selected.as_ref() {
++                        format!("[{m}]")
++                    } else {
++                        m.clone()
++                    }
++                })
++                .collect();
++            (parts.join("  "), Tone::Plain)
++        };
++        rows.push((String::from("method"), method_line.0, method_line.1));
++        rows.push((String::new(), String::new(), Tone::Plain));
++
++        let connected = app.is_connected();
++        let has_identity = identity.is_some();
++        let signed_in = app.signed_in();
++        let tone = |ok: bool| if ok { Tone::Plain } else { Tone::Dim };
++        rows.push((
++            String::from("c"),
++            String::from("create identity (only when none)"),
++            tone(connected && !has_identity),
++        ));
++        rows.push((
++            String::from("s"),
++            String::from("select sign-in method"),
++            tone(!methods.is_empty()),
++        ));
++        rows.push((
++            String::from("Enter"),
++            String::from("sign in with selected method"),
++            tone(connected && !methods.is_empty()),
++        ));
++        rows.push((
++            String::from("o"),
++            String::from("sign out"),
++            tone(connected && signed_in),
++        ));
++        return rows
++            .into_iter()
++            .map(|(label, value, tone)| {
++                irow_ctx(
++                    &label,
++                    &text::truncate_width(&text::sanitize_line(&value, 200), value_w),
++                    tone,
++                )
++            })
++            .collect();
++    }
++    let wrapped: Vec<_> = rows
++        .into_iter()
++        .flat_map(|(label, value, tone)| {
++            text::wrap(&text::sanitize_line(&value, 256), value_w)
++                .into_iter()
++                .enumerate()
++                .map(move |(line, value)| {
++                    irow_ctx(if line == 0 { &label } else { "" }, &value, tone)
++                })
++        })
++        .collect();
++    app.identity_scroll = app
++        .identity_scroll
++        .min(wrapped.len().saturating_sub(pane_h));
++    wrapped
++        .into_iter()
++        .skip(app.identity_scroll)
++        .take(pane_h)
+         .collect()
+ }
+ 
+ fn hints(app: &App, width: usize) -> String {
+-    let s = if app.editing {
++    let s = if app.username_draft.is_some() {
++        String::from("Enter claim  Esc cancel  Ctrl+U clear")
++    } else if app.editing {
+         String::from("Enter send  Esc leave editor  Ctrl+U clear")
+     } else if app.page == Page::Identity {
+-        String::from("c create  s method  Enter sign in  o sign out  Tab next  q quit")
++        if app.hello.as_ref().is_some_and(|h| h.browser_account) {
++            if app.hello.as_ref().is_some_and(|h| h.chain_backed) {
++                String::from("Enter connect  u username  s wallet  o disconnect  Up/Dn scroll")
++            } else {
++                String::from("Enter connect  s wallet  o disconnect  x remove data  Up/Dn scroll")
++            }
++        } else {
++            String::from("c create  s method  Enter sign in  o sign out  Tab next  q quit")
++        }
+     } else {
+         let scrolled = app
+             .page
+@@ -470,12 +608,27 @@ pub fn build_context(app: &mut App, area: Rect) -> TemplateContext {
+         None => Vec::new(),
+     };
+     ctx.set("rows", TemplateValue::List(rows));
+-    ctx.set("irows", TemplateValue::List(identity_rows(app, width)));
++    let irows = if app.page == Page::Identity {
++        identity_rows(app, width, pane_h)
++    } else {
++        Vec::new()
++    };
++    ctx.set("irows", TemplateValue::List(irows));
+ 
+-    let editing = app.editing && app.page.channel().is_some();
++    let editing = app.username_draft.is_some() || (app.editing && app.page.channel().is_some());
+     ctx.set("editing", editing);
+-    let draft = app.active_draft().cloned().unwrap_or_default();
+-    let counter = format!("{}/{}", draft.text.len(), MAX_BODY_BYTES);
++    let draft = app
++        .username_draft
++        .as_ref()
++        .or_else(|| app.active_draft())
++        .cloned()
++        .unwrap_or_default();
++    let limit = if app.username_draft.is_some() {
++        32
++    } else {
++        MAX_BODY_BYTES
++    };
++    let counter = format!("{}/{}", draft.text.len(), limit);
+     let avail = width.saturating_sub(2 + counter.len() + 1);
+     let flat_draft = draft.text.clone();
+     let (before, cur, after) = text::editor_window(&flat_draft, draft.cursor, avail);
+diff --git a/terminal/tests/render.rs b/terminal/tests/render.rs
+index c1a37bc..e75bd63 100644
+--- a/terminal/tests/render.rs
++++ b/terminal/tests/render.rs
+@@ -265,3 +265,68 @@ fn rgb_theme_colors_reach_the_buffer() {
+         .unwrap();
+     assert_eq!(tab_cell.bg, Color::Rgb(0x7e, 0xa6, 0xe8));
+ }
++
++#[test]
++fn browser_identity_explains_sessions_and_owner_without_hiding_public_id() {
++    let public_id = "0123456789abcdef".repeat(4);
++    for (width, height, chain) in [
++        (120, 36, false),
++        (80, 24, false),
++        (40, 12, false),
++        (120, 36, true),
++        (80, 24, true),
++        (40, 12, true),
++    ] {
++        let mut app = App::new(true);
++        app.on_link_up();
++        app.take_outbox();
++        app.on_line(&serde_json::json!({"id":1,"ok":true,"result":{"agent":"nexnet-agent","protocol":1,"methods":["MetaMask","Rabby"],"browserAccount":true,"chainBacked":chain}}).to_string());
++        app.on_line(&format!(r#"{{"event":"state","state":{{"identity":{{"id":"{public_id}","short":"0x0123...cdef"}},"walletAddress":"0x0123456789abcdef0123456789abcdef01234567","session":{{"method":"extension wallet","expiresAt":1790000000000}},"owner":false,"ownerConfigured":false}}}}"#));
++        app.page = Page::Identity;
++        let top = render(&mut app, width, height);
++        assert!(top.contains("connect"), "{top}");
++        let mut values = String::new();
++        for _ in 0..80 {
++            let out = render(&mut app, width, height);
++            for row in out.lines().skip(1).take(height as usize - 4) {
++                values.push_str(&row.chars().skip(14).collect::<String>());
++            }
++            app.handle_key(key(KeyCode::Down));
++        }
++        let compact: String = values.chars().filter(|c| !c.is_whitespace()).collect();
++        assert!(
++            compact.contains(&public_id),
++            "ID clipped at {width}: {values}"
++        );
++        for phrase in [
++            "0x0123456789abcdef0123456789abcdef01234567",
++            "nositeownerconfigured",
++            "onlyatemporarysessioninmemory",
++        ] {
++            assert!(
++                compact.contains(phrase),
++                "missing {phrase} at {width}: {values}"
++            );
++        }
++        if chain {
++            for phrase in [
++                "Nexnetblockchain",
++                "Publicpostsarepermanent",
++                "temporarypostingkeyonNexnetforupto11hours",
++            ] {
++                assert!(
++                    compact.contains(phrase),
++                    "missing {phrase} at {width}: {values}"
++                );
++            }
++            app.handle_key(key(KeyCode::Char('u')));
++            app.handle_paste("max_carter");
++            let editing = render(&mut app, width, height);
++            assert!(editing.contains("max_carter"), "{editing}");
++            assert!(editing.contains("10/32"), "{editing}");
++            assert!(editing.contains("Enter claim"), "{editing}");
++            app.handle_key(key(KeyCode::Esc));
++            assert!(!render(&mut app, width, height).contains("10/32"));
++        }
++    }
++}
+diff --git a/terminal/tests/state.rs b/terminal/tests/state.rs
+index 6383abf..38cf28d 100644
+--- a/terminal/tests/state.rs
++++ b/terminal/tests/state.rs
+@@ -671,11 +671,127 @@ fn sign_in_gets_the_longer_interactive_deadline() {
+     let secs = std::time::Duration::from_secs;
+     let t = std::time::Instant::now();
+     app.expire_requests(t + secs(30), secs(20), secs(120));
+-    assert!(app.pending_signin());
++    assert!(app.pending_account_action());
+     app.expire_requests(t + secs(125), secs(20), secs(120));
+-    assert!(!app.pending_signin());
++    assert!(!app.pending_account_action());
+ }
+ 
+ fn key_enter(app: &mut App) {
+     app.handle_key(key(KeyCode::Enter));
+ }
++
++#[test]
++fn browser_account_uses_selected_extension_and_confirms_local_removal() {
++    let mut app = App::new(true);
++    app.on_link_up();
++    app.take_outbox();
++    app.on_line(r#"{"id":1,"ok":true,"result":{"agent":"nexnet-agent","protocol":1,"methods":[],"browserAccount":true}}"#);
++    ch(&mut app, '3');
++    key_enter(&mut app);
++    assert!(outbox(&mut app).is_empty());
++    assert!(app.status.text.contains("no wallet detected"));
++    app.on_line(r#"{"id":1,"ok":true,"result":{"agent":"nexnet-agent","protocol":1,"methods":["MetaMask","Rabby"],"browserAccount":true}}"#);
++    // Refresh via the public handshake rather than editing private app state.
++    app.on_link_up();
++    let refresh = outbox(&mut app);
++    let id = refresh.iter().find(|v| v["cmd"] == "hello").unwrap()["id"]
++        .as_u64()
++        .unwrap();
++    app.on_line(&ok(id, r#"{"agent":"nexnet-agent","protocol":1,"methods":["MetaMask","Rabby"],"browserAccount":true}"#));
++    ch(&mut app, 's');
++    key_enter(&mut app);
++    let connect = outbox(&mut app);
++    assert_eq!(connect[0]["method"], "Rabby");
++    key_enter(&mut app);
++    assert!(outbox(&mut app).is_empty(), "one prompt at a time");
++    app.on_line(&err(connect[0]["id"].as_u64().unwrap(), "invalid"));
++    assert!(!app.signed_in());
++    assert!(
++        outbox(&mut app).is_empty(),
++        "cancellation cannot create a browser account"
++    );
++    ch(&mut app, 'x');
++    key_enter(&mut app);
++    assert!(
++        outbox(&mut app).is_empty(),
++        "mobile Enter cannot confirm deletion"
++    );
++    ch(&mut app, 'n');
++    ch(&mut app, 'X');
++    assert!(
++        outbox(&mut app).is_empty(),
++        "cancelled deletion stays cancelled"
++    );
++    ch(&mut app, 'x');
++    ch(&mut app, 'X');
++    let removal = outbox(&mut app);
++    assert_eq!(removal[0]["cmd"], "identity.forget");
++    app.on_line(&ok(
++        removal[0]["id"].as_u64().unwrap(),
++        &state_json(false, false),
++    ));
++    ch(&mut app, 'y');
++    assert_eq!(outbox(&mut app)[0]["cmd"], "identity.copy");
++}
++
++#[test]
++fn mobile_signout_followed_by_enter_does_not_sign_back_in() {
++    let mut app = connected(false, true);
++    ch(&mut app, '3');
++    ch(&mut app, 'o');
++    key_enter(&mut app);
++    let sent = outbox(&mut app);
++    assert_eq!(sent.len(), 1);
++    assert_eq!(sent[0]["cmd"], "signout");
++}
++
++#[test]
++fn chain_username_claim_validates_keeps_rejected_input_and_waits_for_finality() {
++    let mut app = App::new(true);
++    app.on_link_up();
++    outbox(&mut app);
++    app.on_line(&ok(1, r#"{"agent":"chain","protocol":1,"methods":["MetaMask"],"browserAccount":true,"chainBacked":true}"#));
++    app.on_line(&state_event(false, false));
++    ch(&mut app, '3');
++    ch(&mut app, 'u');
++    assert!(app.username_draft.is_none());
++    app.on_line(&state_event(false, true));
++    ch(&mut app, 'u');
++    type_str(&mut app, "A");
++    key_enter(&mut app);
++    assert!(outbox(&mut app).is_empty());
++    assert!(app.status.text.contains("2-32"));
++    app.handle_key(key(KeyCode::Backspace));
++    app.handle_paste("my_name");
++    key_enter(&mut app);
++    let sent = outbox(&mut app);
++    assert_eq!(sent.len(), 1);
++    assert_eq!(sent[0]["cmd"], "username.register");
++    assert_eq!(sent[0]["username"], "my_name");
++    assert!(app.pending_account_action());
++    assert!(!app.status.text.contains("finalized"));
++    key_enter(&mut app);
++    assert!(outbox(&mut app).is_empty(), "one wallet prompt at a time");
++    app.on_line(&err(sent[0]["id"].as_u64().unwrap(), "invalid"));
++    assert_eq!(app.username_draft.as_ref().unwrap().text, "my_name");
++    key_enter(&mut app);
++    let retry = outbox(&mut app);
++    let named = state_json(false, true).replace("\"username\":null", "\"username\":\"my_name\"");
++    app.on_line(&ok(retry[0]["id"].as_u64().unwrap(), &named));
++    assert!(app.username_draft.is_none());
++    assert!(app.status.text.contains("finalized"));
++    ch(&mut app, 'u');
++    assert!(app.username_draft.is_none(), "one name per wallet");
++    app.on_line(&state_event(false, true));
++    ch(&mut app, 'u');
++    app.handle_paste(&"x".repeat(40));
++    assert_eq!(app.username_draft.as_ref().unwrap().text.len(), 32);
++    app.handle_key(key(KeyCode::Esc));
++    assert!(outbox(&mut app).is_empty(), "Escape never submits");
++    ch(&mut app, 'u');
++    app.on_line(&state_event(false, false));
++    assert!(
++        app.username_draft.is_none(),
++        "wallet disconnect closes the claim editor"
++    );
++}
