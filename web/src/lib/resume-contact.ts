@@ -6,6 +6,8 @@ export function contactHref(label: string, value: string): string | undefined {
       return `mailto:${v}`;
     case "Phone":
       return `tel:${v.replace(/[^\d+]/g, "")}`;
+    case "LinkedIn":
+      return v;
     case "Instagram": {
       if (/^https?:\/\//i.test(v)) return v;
       const handle = v.replace(/^@/, "");

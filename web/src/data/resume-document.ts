@@ -1,13 +1,10 @@
 import type { ResumeDocument } from "@/lib/parse-resume-markdown";
 import { resumeFromMarkdown } from "@/data/resume-from-markdown.generated";
-import {
-  contactDisplayUsername,
-  contactHref,
-} from "@/lib/resume-contact";
+import { contactDisplayUsername, contactHref } from "@/lib/resume-contact";
 
 export type { ResumeContactRow } from "@/lib/parse-resume-markdown";
 
-const resumeDoc = resumeFromMarkdown as unknown as ResumeDocument;
+const resumeDoc = resumeFromMarkdown;
 
 export { resumeFromMarkdown, resumeDoc, contactHref, contactDisplayUsername };
 

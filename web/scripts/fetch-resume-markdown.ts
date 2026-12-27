@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_RESUME_MARKDOWN_URL } from "../src/lib/profile-readme.ts";
 
 export function resumeMarkdownUrls(): string[] {
   return process.env.RESUME_MARKDOWN_URL
     ? [process.env.RESUME_MARKDOWN_URL]
-    : [DEFAULT_RESUME_MARKDOWN_URL];
+    : [];
 }
 
 export async function fetchResumeMarkdown(options?: {
@@ -27,12 +26,14 @@ export async function fetchResumeMarkdown(options?: {
   }
   try {
     const local = fileURLToPath(
-      new URL("../public/resume.md", import.meta.url),
+      new URL("../content/resume.md", import.meta.url),
     );
     const raw = (await readFile(local, "utf8")).trim();
     if (raw.length > 0) return raw;
   } catch {
     /* no fallback */
   }
-  throw new Error(`resume markdown fetch failed: ${urls.join(" -> ")}`);
+  throw new Error(
+    "Could not read résumé content/resume.md or its configured override",
+  );
 }

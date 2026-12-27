@@ -17,7 +17,10 @@ test("portfolio responses exclude private copy and never revive last-good data o
       if (new URL(String(input)).hostname === "github.com") {
         expect(new Headers(init?.headers).get("Authorization")).toBeNull();
         return new Response(null, {
-          status: String(input).endsWith("/private") ? 404 : status,
+          status: String(input).includes("/private.git/") ? 404 : status,
+          headers: {
+            "Content-Type": "application/x-git-upload-pack-advertisement",
+          },
         });
       }
       return new Response(
@@ -60,7 +63,7 @@ test("only fixed public files are fetched, without forwarding caller credentials
   expect(
     calls.map((call) => new URL(call.url).origin + new URL(call.url).pathname),
   ).toEqual(
-    ["README.md", "now.md", "resume.md"].map(
+    ["README.md", "now.md"].map(
       (file) =>
         `https://raw.githubusercontent.com/undivisible/undivisible/main/${file}`,
     ),
@@ -73,6 +76,27 @@ test("only fixed public files are fetched, without forwarding caller credentials
     expect(init?.redirect).toBe("manual");
     expect(init?.cache).toBe("no-store");
   }
+});
+
+test("the résumé API serves the published local document without fetching the previous upstream", async () => {
+  const handle = createProfileHandler({
+    fetchUpstream: () => {
+      throw new Error("The local résumé must not fetch upstream");
+    },
+  });
+  const response = await handle(request("resume.md"));
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe(
+    (
+      await Bun.file(new URL("../content/resume.md", import.meta.url)).text()
+    ).trim(),
+  );
+  expect(
+    await (await handle(request("resume.md", { method: "HEAD" }))).text(),
+  ).toBe("");
+  expect((await handle(request("resume.md", { method: "POST" }))).status).toBe(
+    405,
+  );
 });
 
 test("raw CDN revalidation advances a server-owned minute query, never a caller-supplied query", async () => {

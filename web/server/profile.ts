@@ -1,9 +1,7 @@
-import {
-  DEFAULT_PROFILE_MARKDOWN_URL,
-  DEFAULT_RESUME_MARKDOWN_URL,
-} from "../src/lib/parse-readme-markdown";
+import { DEFAULT_PROFILE_MARKDOWN_URL } from "../src/lib/parse-readme-markdown";
 import { createPublicPortfolioFilter } from "../src/lib/public-portfolio";
 import { landingProjectsFromReadme } from "../src/data/readme-projects.generated";
+import { resumeMarkdown } from "../src/data/resume-from-markdown.generated";
 
 const sources = new Map([
   [
@@ -11,7 +9,7 @@ const sources = new Map([
     "https://raw.githubusercontent.com/undivisible/undivisible/main/README.md",
   ],
   ["/api/profile/now.md", DEFAULT_PROFILE_MARKDOWN_URL],
-  ["/api/profile/resume.md", DEFAULT_RESUME_MARKDOWN_URL],
+  ["/api/profile/resume.md", "/resume.md"],
 ]);
 
 export const PROFILE_FRESH_MS = 60_000;
@@ -55,6 +53,11 @@ export function createProfileHandler({
     if (request.method !== "GET" && request.method !== "HEAD") {
       headers.set("Allow", "GET, HEAD");
       return new Response("Method not allowed", { status: 405, headers });
+    }
+    if (path === "/api/profile/resume.md") {
+      return new Response(request.method === "HEAD" ? null : resumeMarkdown, {
+        headers,
+      });
     }
     let entry = cache.get(path);
     let status = 200;

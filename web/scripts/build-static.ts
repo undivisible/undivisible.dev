@@ -17,6 +17,7 @@ import type { Metadata } from "@/moonshine/next";
 import config from "../moonshine.config";
 import { loadRootEnv } from "./load-root-env";
 import { buildOgPage } from "./build-og";
+import { buildResumeHtml } from "./build-resume";
 
 const projectDir = resolve(import.meta.dir, "..");
 const outDir = join(projectDir, "out");
@@ -125,6 +126,7 @@ async function metadataOf(file: string): Promise<Metadata> {
 
 async function main(): Promise<void> {
   await loadRootEnv();
+  await buildResumeHtml();
   await rm(outDir, { recursive: true, force: true });
   await mkdir(assetsDir, { recursive: true });
 

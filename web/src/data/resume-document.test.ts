@@ -1,22 +1,75 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { HomePrintRoot } from "@/components/home/print/HomePrintRoot";
 import { resumeDoc } from "./resume-document";
+import { parseResumeMarkdown } from "@/lib/parse-resume-markdown";
 import {
   formatLinguistLanguages,
   githubRepoPathFromHref,
 } from "@/lib/profile-readme";
 
-test("resume markdown does not provide standalone project sections", () => {
-  expect(resumeDoc.projectSections).toEqual([]);
+test("the résumé keeps systems projects and omits private contact details", () => {
+  expect(resumeDoc.projectSections.map((section) => section.title)).toEqual([
+    "Selected systems projects",
+  ]);
+  expect(
+    resumeDoc.projectSections.flatMap((section) =>
+      section.items.map((item) => item.name),
+    ),
+  ).toEqual([
+    "Oppo/OnePlus firmware recovery",
+    "Mainrun",
+    "Inauguration",
+    "Lyceus",
+    "Space",
+    "Wax",
+    "Alpenglow",
+    "Crepuscularity",
+    "Cupboard",
+  ]);
+  expect(resumeDoc.contact).toContainEqual([
+    "Location",
+    "Kuala Lumpur, Malaysia · Hong Kong",
+  ]);
+  expect(resumeDoc.contact.some(([label]) => label === "Phone")).toBe(false);
 });
 
-test("resume document includes experience dates and B1 product links", () => {
+test("the published résumé renders technical differentiators and personal details", () => {
+  const html = renderToStaticMarkup(createElement(HomePrintRoot));
+  for (const text of [
+    "Oppo/OnePlus firmware recovery",
+    "boot, IMEI and modem functionality",
+    "from-scratch C++/MLX GPT training pipeline",
+    "0.9746 validation loss",
+    "44.4% below baseline",
+    "public GitHub forks",
+    "祁明思",
+    "Community Leadership &amp; Volunteering",
+    "Volunteer Technical Director &amp; Board Member",
+    "Community Outreach Volunteer",
+    "Volunteer English Teacher",
+    "Open-Source Contributor",
+    "GPUI and Helium",
+    "Republic of Karelia",
+    "Cantonese",
+    "Phenomenology",
+    "15th nationally",
+  ]) {
+    expect(html).toContain(text);
+  }
+  expect(html).not.toContain("Petrozavodsk");
+  expect(html).not.toContain("self-reported");
+  expect(html).not.toContain("FP32 KV-cached inference versus Python MLX");
+});
+
+test("the résumé retains experience dates without the product packaging catalog", () => {
   expect(resumeDoc.experience.map((job) => job.time)).toEqual(
     expect.arrayContaining([
       "October 2026 - present",
       "August 2026 - present",
       "July 2026 - October 2026",
       "February 2026 - June 2026",
-      "January 2023 - present",
       "October 2024 - present",
     ]),
   );
@@ -24,45 +77,48 @@ test("resume document includes experience dates and B1 product links", () => {
   const gizzmo = resumeDoc.experience.find(
     (job) => job.org === "Gizzmo Electronics",
   );
-  const b1 = gizzmo?.subsections
+  expect(gizzmo?.subsections).toEqual([]);
+  expect(gizzmo?.bullets.join(" ")).toContain("firmware integration");
+  expect(
+    resumeDoc.experience.some(
+      (job) => job.org === "The Software Company of Hong Kong",
+    ),
+  ).toBe(false);
+});
+
+test("résumé parsing preserves description links while extracting stack emphasis", () => {
+  const document = parseResumeMarkdown(`# Fixture
+
+**Engineer** · [website](https://example.test)
+
+Summary.
+
+## Contact
+
+## Experience
+
+### Engineer — Example
+
+_2026 - present_
+
+**Products**
+
+- **[B1](https://example.test/b1)** — Package with **online [instructions](https://example.test/b1/instructions)**. _Built with: Rust, Swift._
+`);
+  const item = document.experience
+    .flatMap((job) => job.subsections)
     .flatMap((section) => section.items)
     .find((item) => item.name === "B1");
-
-  expect(b1?.href).toBe("https://gizzmoelectronics.com/b1");
-  expect(b1?.desc).toContain(
-    "recreated as an online version with instructions",
-  );
-  expect(b1?.descSegments).toContainEqual({
+  expect(item?.desc).toBe("Package with online instructions.");
+  expect(item?.stack).toBe("Rust, Swift.");
+  expect(item?.href).toBe("https://example.test/b1");
+  expect(item?.descSegments).toContainEqual({
     type: "link",
     label: "instructions",
-    href: "https://gizzmoelectronics.com/b1/instructions",
-  });
-});
-
-test("resume document extracts underscore stack emphasis", () => {
-  const gizzmo = resumeDoc.experience
-    .flatMap((job) => job.subsections)
-    .flatMap((section) => section.items)
-    .find((item) => item.name === "Gizzmo Electronics");
-
-  expect(gizzmo?.desc).not.toContain("_Built with");
-  expect(gizzmo?.stack).toBe(
-    "SvelteKit 5, TypeScript, Vite, Tailwind CSS, Stripe, Netlify.",
-  );
-});
-
-test("resume linked description segments strip emphasis markers", () => {
-  const b1 = resumeDoc.experience
-    .flatMap((job) => job.subsections)
-    .flatMap((section) => section.items)
-    .find((item) => item.name === "B1");
-
-  expect(b1?.descSegments).not.toContainEqual({
-    type: "text",
-    value: "**",
+    href: "https://example.test/b1/instructions",
   });
   expect(
-    b1?.descSegments.some(
+    item?.descSegments.some(
       (segment) => segment.type === "text" && segment.value.includes("**"),
     ),
   ).toBe(false);
@@ -88,6 +144,6 @@ test("Arkie experience keeps the role summary without the detailed product list"
   const arkie = resumeDoc.experience.find(
     (job) => job.org === "The Arkie Company",
   );
-  expect(arkie?.bullets.length).toBe(3);
+  expect(arkie?.bullets.join(" ")).toContain("technical direction");
   expect(arkie?.subsections).toEqual([]);
 });
