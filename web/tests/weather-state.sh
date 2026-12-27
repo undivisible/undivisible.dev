@@ -14,6 +14,9 @@ agent-browser eval '(() => {
   if(trigger.children.length!==1 || trigger.firstElementChild.tagName!=="BUTTON" || trigger.textContent.includes("[forecast]")) throw new Error("Redundant weather control");
   const url = new URL(weatherFixture.pending[0].url);
   if(url.searchParams.get("latitude") !== "3.139" || url.searchParams.get("longitude") !== "101.6869") throw new Error("Wrong city");
+  const cities = weatherFixture.requests.map(request => new URL(request)).filter(url => url.searchParams.has("daily"));
+  if(cities.length !== 5 || new Set(cities.map(url => url.searchParams.get("latitude"))).size !== 5) throw new Error("City forecasts were not preloaded once on mount");
+  window.preloadedRequestCount = weatherFixture.requests.length;
   return "PASS cold request displays KUL loading, not unavailable";
 })()'
 agent-browser hover '[data-time-scrubber]' >/dev/null
@@ -74,12 +77,10 @@ done
 agent-browser set viewport 1280 800 2 >/dev/null
 agent-browser focus '#weather-city-kl' >/dev/null
 agent-browser press ArrowRight >/dev/null
-agent-browser wait --fn 'weatherFixture.pending.length === 1' >/dev/null
 agent-browser eval '(() => {
   const tab=document.querySelector("#weather-city-hk"), panel=document.querySelector("[role=tabpanel]");
   if(document.querySelectorAll("[role=tab]").length!==5||document.querySelectorAll("[role=tab][tabindex=\"0\"]").length!==1||document.activeElement!==tab||tab.getAttribute("aria-selected")!=="true"||panel.getAttribute("aria-labelledby")!==tab.id)throw new Error("City tab selection/focus/panel relationship failed");
-  if(!weatherFixture.pending[0].url.includes("latitude=22.3193")||panel.getAttribute("aria-busy")!=="true"||panel.querySelector(".weather-forecast"))throw new Error("City switch reused previous forecast or wrong request");
-  weatherFixture.complete(200,{current:{time:1795011300,is_day:0,temperature_2m:18,weather_code:0,rain:0},daily:{sunrise:[1794956400,1795042800],sunset:[1794999600,1795086000]}});
+  if(panel.getAttribute("aria-busy")!=="false"||!panel.textContent.includes("18°C")||weatherFixture.requests.length!==preloadedRequestCount)throw new Error("City switch did not immediately reuse its preloaded forecast");
 })()' >/dev/null
 agent-browser wait --fn 'document.querySelector("#weather-city-panel .weather-reading")?.textContent.includes("18°C")' >/dev/null
 agent-browser eval '(() => {
@@ -87,16 +88,23 @@ agent-browser eval '(() => {
   if(!card.querySelector(".weather-solar-marker[data-current-altitude]")||card.querySelectorAll(".weather-solar-times time").length!==2||!card.querySelector(".weather-solar-diagram").getAttribute("aria-label").includes("Full local day"))throw new Error("Night weather theme lost astronomical position or solar times");
   return "PASS full-day solar position survives weather-theme changes with sunrise/sunset";
 })()'
+agent-browser eval 'weatherFixture.failNext.add("22.3193")' >/dev/null
+agent-browser click '#weather-preview .weather-actions button' >/dev/null
+agent-browser wait --fn 'document.querySelector("#weather-city-panel [role=status]")?.textContent.includes("unavailable")' >/dev/null
+agent-browser click '#weather-preview .weather-actions button' >/dev/null
+agent-browser wait --fn 'document.querySelector("#weather-city-panel .weather-reading")?.textContent.includes("18°C")' >/dev/null
+agent-browser eval 'if(weatherFixture.requests.length!==preloadedRequestCount+2)throw new Error("Refresh/retry did not bypass the city cache exactly once each");window.preloadedRequestCount=weatherFixture.requests.length;"PASS cached city refresh, HTTP failure and explicit retry"'
+agent-browser focus '#weather-city-hk' >/dev/null
 agent-browser press Tab >/dev/null
 agent-browser eval 'if(document.activeElement?.id!=="weather-city-panel")throw new Error("Tab did not leave the tablist for its panel")' >/dev/null
 agent-browser focus '#weather-city-hk' >/dev/null
 agent-browser press End >/dev/null
-agent-browser eval 'if(document.activeElement?.id!=="weather-city-tokyo"||document.activeElement.getAttribute("aria-selected")!=="true")throw new Error("End did not select last city")' >/dev/null
+agent-browser eval 'if(document.activeElement?.id!=="weather-city-tokyo"||document.activeElement.getAttribute("aria-selected")!=="true")throw new Error("End did not select last city");if(!document.querySelector("#weather-city-panel").textContent.includes("13°C"))throw new Error("Tokyo reused another city forecast")' >/dev/null
 agent-browser press Home >/dev/null
 agent-browser press ArrowLeft >/dev/null
 agent-browser eval 'if(document.activeElement?.id!=="weather-city-tokyo")throw new Error("Left arrow did not wrap to last city")' >/dev/null
 agent-browser press ArrowRight >/dev/null
-agent-browser eval 'if(document.activeElement?.id!=="weather-city-kl"||document.activeElement.getAttribute("aria-selected")!=="true")throw new Error("Right arrow did not wrap to first city");"PASS city tab ARIA, keyboard selection/wrap/Home/End, loading isolation and tab-to-panel focus"'
+agent-browser eval 'if(document.activeElement?.id!=="weather-city-kl"||document.activeElement.getAttribute("aria-selected")!=="true")throw new Error("Right arrow did not wrap to first city");if(weatherFixture.requests.length!==preloadedRequestCount)throw new Error("Switching cities refetched warm forecasts");"PASS city tab ARIA, keyboard selection/wrap/Home/End, preloaded switching without requests and tab-to-panel focus"'
 agent-browser press Escape >/dev/null
 agent-browser eval 'if(document.querySelector("#weather-preview")||document.activeElement?.getAttribute("aria-controls")!=="weather-preview")throw new Error("Escape failed to dismiss and restore focus")' >/dev/null
 agent-browser reload >/dev/null
