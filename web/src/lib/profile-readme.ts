@@ -28,6 +28,32 @@ export {
   type ResumeProjectCategoryRow,
 } from "@/lib/readme-resume-layout";
 
+// Explicit source associations: site links, repository homepages or deployment domains.
+const websiteRepositories = new Map([
+  ["crepuscularity.undivisible.dev", "softwarecorporation/crepuscularity"],
+  ["crepuscularity.tsc.hk", "softwarecorporation/crepuscularity"],
+  ["inauguration.tsc.hk", "softwarecorporation/inauguration"],
+  ["moonshine.tsc.hk", "softwarecorporation/moonshine"],
+  ["alpenglow.tsc.hk", "softwarecorporation/alpenglow"],
+  ["space.tsc.hk", "softwarecorporation/space"],
+  ["darash.tsc.hk", "softwarecorporation/darash"],
+  ["akh.undivisible.dev", "undivisible/akh"],
+  ["alphabets.undivisible.dev", "undivisible/alphabets"],
+  ["bublik.undivisible.dev", "undivisible/bublik"],
+  [
+    "cratesdownloadhistory.undivisible.dev",
+    "undivisible/cratesdownloadhistory",
+  ],
+  ["infrastruct.undivisible.dev", "undivisible/infrastruct"],
+  ["notes.undivisible.dev", "undivisible/notes"],
+  ["standpoint.undivisible.dev", "undivisible/standpoint"],
+  ["unthinkmail.undivisible.dev", "undivisible/unthinkmail"],
+  ["ditherkit-flutter.undivisible.dev", "undivisible/ditherkit_flutter"],
+  ["flowtoken-svelte.undivisible.dev", "undivisible/flowtoken-svelte"],
+  ["flowtoken-flutter.undivisible.dev", "undivisible/flowtoken_flutter"],
+  ["sveltestreamdown.undivisible.dev", "undivisible/svelte-streamdown"],
+]);
+
 export function githubRepoPathFromHref(href: string): string | undefined {
   let url: URL;
   try {
@@ -35,9 +61,8 @@ export function githubRepoPathFromHref(href: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (url.hostname === "darash.tsc.hk" && url.pathname === "/") {
-    return "softwarecorporation/darash";
-  }
+  if (url.pathname === "/" && websiteRepositories.has(url.hostname))
+    return websiteRepositories.get(url.hostname);
   if (url.hostname !== "github.com") return undefined;
   const [owner, repo] = url.pathname.split("/").filter(Boolean);
   if (!owner || !repo) return undefined;

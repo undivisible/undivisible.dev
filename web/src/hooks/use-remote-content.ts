@@ -15,6 +15,7 @@ import {
 } from "@/lib/remote-markdown";
 import { parseNowMarkdown } from "@/lib/parse-now-markdown";
 import type { GithubLanguageStats } from "@/lib/github-repo-languages";
+import { githubRepoPathFromHref } from "@/lib/profile-readme";
 
 type MarkdownLoader = (options: {
   signal: AbortSignal;
@@ -98,14 +99,7 @@ export function useRemoteReadme(_seed?: ReadmeBundle) {
 
 export type LandingProject = ReadmeProject & { github: GithubLanguageStats };
 
-function repositoryFromHref(href: string): string | null {
-  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)(?:[/?#]|$)/i.exec(
-    href,
-  );
-  return match ? `${match[1]}/${match[2]!.replace(/\.git$/i, "")}` : null;
-}
-
-/** Only unchanged source associations or explicit repository links may reuse statistics. */
+/** Only verified source associations or explicit repository links may reuse statistics. */
 export function landingProjectsFromMarkdown(
   md: string,
   seed: readonly LandingProject[],
@@ -114,7 +108,7 @@ export function landingProjectsFromMarkdown(
     a !== "#" && a.replace(/\/$/, "") === b.replace(/\/$/, "");
   return parseLandingReadme(md).map((project) => {
     const repository =
-      repositoryFromHref(project.href) ??
+      githubRepoPathFromHref(project.href) ??
       seed.find((previous) => sameHref(previous.href, project.href))?.github
         ?.repository ??
       null;

@@ -6,6 +6,38 @@ import {
   parseReadme,
 } from "./profile-readme";
 
+test("project websites resolve to their verified public source repositories", () => {
+  const websites = {
+    "crepuscularity.undivisible.dev": "softwarecorporation/crepuscularity",
+    "crepuscularity.tsc.hk": "softwarecorporation/crepuscularity",
+    "inauguration.tsc.hk": "softwarecorporation/inauguration",
+    "moonshine.tsc.hk": "softwarecorporation/moonshine",
+    "alpenglow.tsc.hk": "softwarecorporation/alpenglow",
+    "space.tsc.hk": "softwarecorporation/space",
+    "akh.undivisible.dev": "undivisible/akh",
+    "alphabets.undivisible.dev": "undivisible/alphabets",
+    "bublik.undivisible.dev": "undivisible/bublik",
+    "cratesdownloadhistory.undivisible.dev":
+      "undivisible/cratesdownloadhistory",
+    "infrastruct.undivisible.dev": "undivisible/infrastruct",
+    "notes.undivisible.dev": "undivisible/notes",
+    "standpoint.undivisible.dev": "undivisible/standpoint",
+    "unthinkmail.undivisible.dev": "undivisible/unthinkmail",
+    "ditherkit-flutter.undivisible.dev": "undivisible/ditherkit_flutter",
+    "flowtoken-svelte.undivisible.dev": "undivisible/flowtoken-svelte",
+    "flowtoken-flutter.undivisible.dev": "undivisible/flowtoken_flutter",
+    "sveltestreamdown.undivisible.dev": "undivisible/svelte-streamdown",
+  };
+  for (const [hostname, repository] of Object.entries(websites)) {
+    expect(githubRepoPathFromHref(`https://${hostname}`)).toBe(repository);
+    expect(githubRepoPathFromHref(`https://${hostname}/`)).toBe(repository);
+    expect(githubRepoPathFromHref(`https://${hostname}/other`)).toBeUndefined();
+    expect(
+      githubRepoPathFromHref(`https://${hostname}.evil.test/`),
+    ).toBeUndefined();
+  }
+});
+
 test("language repository extraction canonicalizes verified legacy links", () => {
   expect(
     githubRepoPathFromHref("https://github.com/tschk/eqts.git/tree/main"),

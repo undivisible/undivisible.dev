@@ -2,11 +2,30 @@ import { expect, test } from "bun:test";
 import { createPublicPortfolioFilter } from "./public-portfolio";
 import { parseLandingReadme } from "./parse-readme-markdown";
 
-test("page throttling falls back to anonymous Git proof, never to credentials or cached copy", async () => {
+test("public projects remain verifiable when GitHub repository pages are unavailable", async () => {
+  const filter = createPublicPortfolioFilter({
+    fetchUpstream: async (input) => {
+      if (!String(input).endsWith(".git/info/refs?service=git-upload-pack"))
+        throw new Error("GitHub repository page timed out");
+      return new Response("Git refs", {
+        headers: {
+          "Content-Type": "application/x-git-upload-pack-advertisement",
+        },
+      });
+    },
+  });
+  const output = await filter(
+    "## tools\n- **[visible](https://github.com/example/public)** — visible.",
+  );
+  expect(parseLandingReadme(output).map((project) => project.name)).toEqual([
+    "visible",
+  ]);
+});
+
+test("anonymous Git proof excludes inaccessible repositories without credentials or cached copy", async () => {
   const filter = createPublicPortfolioFilter({
     fetchUpstream: async (input, init) => {
       expect(new Headers(init?.headers).has("Authorization")).toBe(false);
-      if (init?.method === "HEAD") return new Response(null, { status: 429 });
       expect(String(input)).toContain(".git/info/refs?service=git-upload-pack");
       return String(input).includes("/public.git/")
         ? new Response("Git refs", {
@@ -29,11 +48,14 @@ test("page throttling falls back to anonymous Git proof, never to credentials or
 test("only explicitly curated, anonymously public repositories survive, including website associations", async () => {
   const filter = createPublicPortfolioFilter({
     fetchUpstream: async (input, init) => {
-      expect(init?.method).toBe("HEAD");
+      expect(init?.method).toBe("GET");
       expect(new Headers(init?.headers).get("Authorization")).toBeNull();
       expect(new Headers(init?.headers).get("Cookie")).toBeNull();
       return new Response(null, {
-        status: String(input).endsWith("/public") ? 200 : 404,
+        status: String(input).includes("/public.git/") ? 200 : 404,
+        headers: {
+          "Content-Type": "application/x-git-upload-pack-advertisement",
+        },
       });
     },
   });
@@ -66,7 +88,13 @@ test("visibility expires and a repository made private disappears; errors never 
   let status = 200;
   const filter = createPublicPortfolioFilter({
     now: () => now,
-    fetchUpstream: async () => new Response(null, { status }),
+    fetchUpstream: async () =>
+      new Response(null, {
+        status,
+        headers: {
+          "Content-Type": "application/x-git-upload-pack-advertisement",
+        },
+      }),
   });
   const md =
     "## tools\n- **[tool](https://github.com/example/tool)** — description.";
@@ -82,12 +110,20 @@ test("visibility expires and a repository made private disappears; errors never 
 test("repository moves stay anonymous and external/login redirects are rejected", async () => {
   const filter = createPublicPortfolioFilter({
     fetchUpstream: async (input) =>
-      String(input).endsWith("/moved")
+      String(input).includes("/moved.git/")
         ? new Response(null, {
             status: 301,
-            headers: { Location: "https://github.com/new/public" },
+            headers: {
+              Location:
+                "https://github.com/new/public.git/info/refs?service=git-upload-pack",
+            },
           })
-        : new Response(null, { status: 200 }),
+        : new Response(null, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/x-git-upload-pack-advertisement",
+            },
+          }),
   });
   expect(
     parseLandingReadme(
@@ -108,4 +144,18 @@ test("repository moves stay anonymous and external/login redirects are rejected"
       "## tools\n- **[tool](https://github.com/example/tool)** — description.",
     ),
   ).rejects.toThrow("redirect rejected");
+});
+
+test("a successful HTML login page is not public Git access", async () => {
+  const filter = createPublicPortfolioFilter({
+    fetchUpstream: async () =>
+      new Response("Sign in", {
+        headers: { "Content-Type": "text/html" },
+      }),
+  });
+  await expect(
+    filter(
+      "## tools\n- **[tool](https://github.com/example/tool)** — private.",
+    ),
+  ).rejects.toThrow("verification failed (200)");
 });

@@ -14,52 +14,39 @@ export function createPublicPortfolioFilter({
   const isPublic = async (repository: string): Promise<boolean> => {
     const cached = visibility.get(repository);
     if (cached && now() - cached.at < 60_000) return cached.public;
-    let url = new URL(`https://github.com/${repository}`);
+    let url = new URL(
+      `https://github.com/${repository}.git/info/refs?service=git-upload-pack`,
+    );
     for (let redirects = 0; redirects < 4; redirects++) {
       const response = await fetchUpstream(url.href, {
-        method: "HEAD",
+        method: "GET",
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
         headers: { "User-Agent": "undivisible.dev-public-portfolio" },
       });
-      if (response.status === 429) {
-        // GitHub's page throttle is separate from its anonymous Git transport.
-        const git = await fetchUpstream(
-          `${url.origin}${url.pathname.replace(/\/$/, "")}.git/info/refs?service=git-upload-pack`,
-          {
-            method: "GET",
-            redirect: "manual",
-            signal: AbortSignal.timeout(timeoutMs),
-            headers: { "User-Agent": "undivisible.dev-public-portfolio" },
-          },
-        );
-        await git.body?.cancel();
-        if (git.status === 401 || git.status === 404) {
-          visibility.set(repository, { public: false, at: now() });
-          return false;
-        }
-        if (
-          git.status === 200 &&
-          git.headers
-            .get("Content-Type")
-            ?.startsWith("application/x-git-upload-pack-advertisement")
-        ) {
-          visibility.set(repository, { public: true, at: now() });
-          return true;
-        }
-        throw new Error(`Portfolio public verification failed (${git.status})`);
+      await response.body?.cancel();
+      if ([401, 404, 410].includes(response.status)) {
+        visibility.set(repository, { public: false, at: now() });
+        return false;
       }
-      if (response.status === 404 || response.status === 410 || response.ok) {
-        const result = response.ok;
-        visibility.set(repository, { public: result, at: now() });
-        return result;
+      if (
+        response.status === 200 &&
+        response.headers
+          .get("Content-Type")
+          ?.startsWith("application/x-git-upload-pack-advertisement")
+      ) {
+        visibility.set(repository, { public: true, at: now() });
+        return true;
       }
       const location = response.headers.get("Location");
       if (response.status >= 300 && response.status < 400 && location) {
         const next = new URL(location, url);
         if (
           next.origin !== "https://github.com" ||
-          !/^\/[\w.-]+\/[\w.-]+\/?$/.test(next.pathname)
+          next.username ||
+          next.password ||
+          !/^\/[\w.-]+\/[\w.-]+\.git\/info\/refs$/.test(next.pathname) ||
+          next.search !== "?service=git-upload-pack"
         )
           throw new Error("Portfolio repository redirect rejected");
         url = next;

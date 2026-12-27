@@ -39,6 +39,10 @@ export const githubLanguagesFetchedAt = { "fixture/cached": ${fetchedAt}, "fixtu
   }
   await Bun.write(join(dir, "projects.md"), input);
   await Bun.write(
+    join(dir, "web/content/resume.md"),
+    "# Test résumé\n\nExperience.",
+  );
+  await Bun.write(
     join(dir, "web/tsconfig.json"),
     JSON.stringify({
       compilerOptions: {
@@ -68,9 +72,9 @@ globalThis.fetch = async (input, options) => {
     return response;
   }
   if (url.startsWith("https://github.com/")) {
-    if (options?.method !== "HEAD" || options?.credentials === "include") throw new Error("Expected anonymous visibility HEAD");
+    if (options?.method !== "GET" || !url.endsWith(".git/info/refs?service=git-upload-pack") || options?.credentials === "include") throw new Error("Expected anonymous Git visibility check");
     if (${JSON.stringify(failure)} === "visibility") return new Response("rate limited", { status: 429 });
-    return new Response(null, { status: url.includes("private-fixture") ? 404 : 200 });
+    return new Response(null, { status: url.includes("private-fixture") ? 404 : 200, headers: { "Content-Type": "application/x-git-upload-pack-advertisement" } });
   }
   if (url.includes("README.md")) {
     if (${JSON.stringify(failure)} === "readme") return new Response("unavailable", { status: 503 });

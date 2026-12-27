@@ -39,6 +39,26 @@ test("same project key on another repository never inherits previous stats", () 
   });
 });
 
+test("a verified project website uses source statistics without changing its destination", () => {
+  const source: LandingProject = {
+    key: "inauguration",
+    name: "inauguration",
+    href: "https://github.com/softwarecorporation/inauguration",
+    desc: "old",
+    github: {
+      repository: "softwarecorporation/inauguration",
+      languages: { Rust: 500, C: 100 },
+    },
+  };
+  const [project] = landingProjectsFromMarkdown(
+    "### [inauguration](https://inauguration.tsc.hk)\nruntime description",
+    [source],
+  );
+  expect(project?.href).toBe("https://inauguration.tsc.hk");
+  expect(project?.desc).toBe("runtime description");
+  expect(project?.github).toEqual(source.github);
+});
+
 test("new repository links get truthful source associations and null language stats; unknown websites get no guessed repository", () => {
   const projects = landingProjectsFromMarkdown(
     "### [fresh](https://github.com/other/fresh)\nnew\n\n### [widget](https://new-site.test)\nnew site",
