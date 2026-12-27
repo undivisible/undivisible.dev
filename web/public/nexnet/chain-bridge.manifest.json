@@ -1,0 +1,20 @@
+{
+  "upstream": "https://github.com/tschk/nexnet",
+  "base": "e2d73a0bbf5906b0425681d3da5e713ddc462897",
+  "sourceSha256": "12622c1d3846be0e9b9e9c2ebdac7a2cf0b7b73749c108ead3c453041795adb3",
+  "bundleSha256": "2ecaee07459d001d716a68e846febbd328d9fdc3e1855893316d333966caab93",
+  "packages": [
+    "@nexnet/agent@0.0.1",
+    "@nexnet/chain@0.0.1",
+    "@nexnet/crypto@0.0.1",
+    "@nexnet/protocol@0.0.1",
+    "@nexnet/rooms@0.0.1",
+    "@nexnet/types@0.0.1",
+    "@noble/curves@1.9.1",
+    "@noble/curves@1.9.7",
+    "@noble/hashes@1.8.0",
+    "cbor2@1.12.0",
+    "viem@2.58.15",
+    "zod@3.25.76"
+  ]
+}
