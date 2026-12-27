@@ -30,6 +30,41 @@ export function ClockPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const clockRef = useRef<HTMLDivElement>(null);
   const [clockHovered, setClockHovered] = useState(false);
+  const [touchPreview, setTouchPreview] = useState(false);
+  const touch = useRef<{
+    id: number;
+    y: number;
+    minute: number;
+    moved: boolean;
+  } | null>(null);
+  const lastTouch = useRef(-Infinity);
+
+  useEffect(() => {
+    if (!touchPreview) return;
+    const dismiss = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        clockRef.current?.contains(event.target)
+      )
+        return;
+      setTouchPreview(false);
+      onTimeHoverChange?.(false);
+      dayTheme.resetScrub();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTouchPreview(false);
+        onTimeHoverChange?.(false);
+        dayTheme.resetScrub();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [touchPreview, dayTheme.resetScrub, onTimeHoverChange]);
 
   useEffect(() => {
     const clock = clockRef.current;
@@ -39,14 +74,18 @@ export function ClockPanel({
       if (event.pointerType === "touch") return;
       setClockHovered(true);
     };
-    const leave = () => {
+    const leave = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || touchPreview) return;
       setClockHovered(false);
       dayTheme.resetScrub();
     };
     const previewEnter = (event: PointerEvent) => {
       if (event.pointerType !== "touch") onTimeHoverChange?.(true);
     };
-    const previewLeave = () => onTimeHoverChange?.(false);
+    const previewLeave = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" && !touchPreview)
+        onTimeHoverChange?.(false);
+    };
     clock.addEventListener("wheel", dayTheme.onClockWheel, { passive: false });
     clock.addEventListener("pointerenter", enter);
     clock.addEventListener("pointerleave", leave);
@@ -59,7 +98,12 @@ export function ClockPanel({
       panel.removeEventListener("pointerenter", previewEnter);
       panel.removeEventListener("pointerleave", previewLeave);
     };
-  }, [dayTheme.onClockWheel, dayTheme.resetScrub, onTimeHoverChange]);
+  }, [
+    dayTheme.onClockWheel,
+    dayTheme.resetScrub,
+    onTimeHoverChange,
+    touchPreview,
+  ]);
 
   const weatherText =
     hydrated && dayTheme ? dayTheme.weatherDisplay : "KUL WEATHER LOADING";
@@ -96,7 +140,56 @@ export function ClockPanel({
       <div className="mb-2">
         <WeatherPreview dayTheme={dayTheme} label={weatherText} />
       </div>
-      <div ref={clockRef} data-time-scrubber="true">
+      <div
+        ref={clockRef}
+        data-time-scrubber="true"
+        style={{ touchAction: "pan-x pinch-zoom" }}
+        onPointerDown={(event) => {
+          if (event.pointerType !== "touch" || !event.isPrimary) return;
+          if (!(event.target instanceof Element) || !event.target.closest("a"))
+            return;
+          const date = dayTheme.displayedDate;
+          touch.current = {
+            id: event.pointerId,
+            y: event.clientY,
+            minute: ((date.getUTCHours() + 8) % 24) * 60 + date.getUTCMinutes(),
+            moved: false,
+          };
+          lastTouch.current = performance.now();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          const start = touch.current;
+          if (!start || start.id !== event.pointerId) return;
+          const distance = start.y - event.clientY;
+          if (!start.moved && Math.abs(distance) < 8) return;
+          start.moved = true;
+          setTouchPreview(true);
+          onTimeHoverChange?.(true);
+          dayTheme.scrubToMinute(start.minute + distance * 2);
+        }}
+        onPointerUp={(event) => {
+          const start = touch.current;
+          if (!start || start.id !== event.pointerId) return;
+          touch.current = null;
+          lastTouch.current = performance.now();
+          if (start.moved) return;
+          const visible = !touchPreview;
+          setTouchPreview(visible);
+          onTimeHoverChange?.(visible);
+          if (!visible) dayTheme.resetScrub();
+        }}
+        onPointerCancel={() => {
+          touch.current = null;
+        }}
+        onLostPointerCapture={() => {
+          touch.current = null;
+        }}
+        onClickCapture={(event) => {
+          if (event.detail !== 0 && performance.now() - lastTouch.current < 800)
+            event.preventDefault();
+        }}
+      >
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <a
             href={dayTheme.hkgClockHref}
@@ -178,7 +271,7 @@ export function ClockPanel({
           </a>
           <span
             aria-hidden={!clockHovered && !statusActive}
-            className={`hidden max-w-[10rem] normal-case tracking-normal text-[9px] leading-snug transition-opacity duration-300 ease-out max-lg:inline-block max-lg:opacity-0 lg:inline-block lg:max-w-none ${
+            className={`hidden normal-case tracking-normal text-[9px] leading-snug transition-opacity duration-300 ease-out lg:inline-block ${
               clockHovered
                 ? "lg:opacity-100"
                 : "lg:pointer-events-none lg:opacity-0"
@@ -242,6 +335,12 @@ export function ClockPanel({
             </a>
           </div>
         )}
+        <div
+          className="mt-1 normal-case tracking-normal text-[9px] leading-snug lg:hidden"
+          style={{ color: "var(--page-text-muted)" }}
+        >
+          tap for sky · swipe to change time
+        </div>
       </div>
     </div>
   );
