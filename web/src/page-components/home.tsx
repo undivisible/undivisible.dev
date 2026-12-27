@@ -491,6 +491,7 @@ export default function Home() {
             </p>
             <nav aria-label="Links">
               <a href="https://next.undivisible.dev/">[ enter the OS ↗ ]</a>{" "}
+              <a href="/resume">[ résumé ↗ ]</a>{" "}
               <SocialLink
                 label="email"
                 value="max@tsc.hk"
@@ -510,6 +511,11 @@ export default function Home() {
                 label="instagram"
                 value="ihatemaxcarter"
                 href="https://www.instagram.com/ihatemaxcarter/"
+              />{" "}
+              <SocialLink
+                label="linkedin"
+                value="ihatemaxcarter"
+                href="https://www.linkedin.com/in/ihatemaxcarter/"
               />
             </nav>
           </>

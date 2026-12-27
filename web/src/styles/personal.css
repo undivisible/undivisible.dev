@@ -2260,6 +2260,9 @@ body:has(.personal-page.site-fonts-ready:not(.character-field-enabled))
   column-gap: 1ch;
 }
 .landing-content nav a {
+  box-sizing: content-box;
+  flex-shrink: 0;
+  padding: 0.5lh 1ch;
   white-space: nowrap;
 }
 .landing-content a {
@@ -2272,7 +2275,7 @@ body:has(.personal-page.site-fonts-ready:not(.character-field-enabled))
 }
 .landing-content a:focus-visible {
   outline: 2px solid #fff;
-  outline-offset: 4px;
+  outline-offset: -2px;
 }
 .landing-project-label {
   white-space: nowrap;

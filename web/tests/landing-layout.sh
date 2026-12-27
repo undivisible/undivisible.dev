@@ -46,7 +46,7 @@ for viewport in '320 700' '412 740' '430 932' '768 1024' '1440 900'; do
       }
       const projects = [...main.querySelectorAll("button[data-project-key]")];
       const links = [...main.querySelectorAll("nav a")];
-      if (projects.length !== 5 || links.length !== 5)
+      if (projects.length !== 5 || links.length !== 7)
         throw new Error("Missing project or navigation control");
       const controls = [...projects, ...links];
       for (let i = 0; i < controls.length; i++) {

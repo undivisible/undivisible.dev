@@ -12,9 +12,16 @@
   };
   prototype.fillText = function (text, x, y, maxWidth) {
     if (isField(this.canvas)) {
-      frames
-        .get(this.canvas)
-        ?.push({ text, x, y, maxWidth, alpha: this.globalAlpha });
+      const metrics = this.measureText(text);
+      frames.get(this.canvas)?.push({
+        text,
+        x,
+        y,
+        maxWidth,
+        alpha: this.globalAlpha,
+        top: y - metrics.actualBoundingBoxAscent,
+        bottom: y + metrics.actualBoundingBoxDescent,
+      });
     }
     return fillText.apply(this, arguments);
   };
@@ -30,7 +37,6 @@
         "Text must be integrated into the ASCII canvas, not foreground DOM text",
       );
     const canvas = page.querySelector("canvas[data-content-cells]");
-    const bounds = main.getBoundingClientRect();
     const lineHeight = parseFloat(style.lineHeight);
     const expectedRows = new Map();
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
@@ -58,8 +64,7 @@
     const rows = new Map();
     for (const draw of frames.get(canvas) ?? []) {
       if (draw.alpha !== 1) continue;
-      if (draw.y < bounds.top - lineHeight / 2 || draw.y > bounds.bottom)
-        continue;
+      if (!expectedRows.has(Math.floor(draw.y / lineHeight))) continue;
       if (
         draw.x - draw.maxWidth / 2 < 0 ||
         draw.x + draw.maxWidth / 2 > innerWidth
@@ -86,7 +91,7 @@
         .get(Math.floor(y / lineHeight))
         ?.text.replace(/\s+/g, " ")
         .trim();
-      if (text.trim() !== expected)
+      if (text.replace(/\s+/g, " ").trim() !== expected)
         throw new Error(
           `Inconsistent canvas spacing: ${JSON.stringify(text.trim())}; expected ${JSON.stringify(expected)}`,
         );
@@ -117,11 +122,47 @@
         .replace(/\s+([,.;])/g, "$1")
         .trim();
     const actual = normalize(lines.join(" "));
-    const expected = normalize(main.textContent);
+    const expected = normalize(main.innerText);
     if (actual !== expected)
       throw new Error(
         `Canvas text differs from complete page copy:\n${actual}\nExpected:\n${expected}`,
       );
+    for (const link of main.querySelectorAll(
+      main.matches("nav") ? "a" : "nav a",
+    )) {
+      const rect = link.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight) continue;
+      const label = (frames.get(canvas) ?? []).filter(
+        (draw) =>
+          draw.alpha === 1 &&
+          draw.x >= rect.left &&
+          draw.x < rect.right &&
+          draw.y >= rect.top &&
+          draw.y < rect.bottom,
+      );
+      if (
+        label
+          .map((draw) => draw.text)
+          .join("")
+          .trim() !== link.textContent.trim()
+      )
+        throw new Error(
+          "Canvas label escapes its link target: " +
+            JSON.stringify({ expected: link.textContent, actual: label }),
+        );
+      for (const draw of label) {
+        if (document.elementFromPoint(draw.x, draw.y)?.closest("a") !== link)
+          throw new Error("Canvas label is not clickable: " + link.textContent);
+        if (
+          draw.text.trim() &&
+          (draw.top < rect.top || draw.bottom > rect.bottom)
+        )
+          throw new Error(
+            "Canvas ink escapes its link target: " +
+              JSON.stringify({ label: link.textContent, rect, draw }),
+          );
+      }
+    }
     return "PASS integrated canvas: complete biography, projects and navigation; no clipped or overlapping cells";
   };
   window.checkLandingClocks = () => {
