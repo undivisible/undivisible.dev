@@ -21,9 +21,10 @@ test("guestDelta is the PS/2 step between two guest points", () => {
   });
 });
 
-test("cover stays through boot until the desktop is ready, unless skipped", () => {
+test("loading cover clears for every kernel boot, including a warm restart", () => {
+  expect(coverVisible({ skipped: false, stage: "cold" })).toBe(true);
   expect(coverVisible({ skipped: false, stage: "loading" })).toBe(true);
-  expect(coverVisible({ skipped: false, stage: "booting" })).toBe(true);
+  expect(coverVisible({ skipped: false, stage: "booting" })).toBe(false);
   expect(coverVisible({ skipped: false, stage: "ready" })).toBe(false);
   expect(coverVisible({ skipped: true, stage: "loading" })).toBe(false);
 });

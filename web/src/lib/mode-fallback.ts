@@ -2,28 +2,20 @@
 export function installLabFallback(browser: Window = window) {
   let ready = false;
   let navigating = false;
-  let timer: number | undefined;
 
   const fallback = () => {
     if (navigating) return;
     navigating = true;
-    browser.clearTimeout(timer);
     browser.location.replace("https://undivisible.dev/");
-  };
-
-  const start = () => {
-    if (navigating) return;
-    ready = false;
-    browser.clearTimeout(timer);
-    timer = browser.setTimeout(fallback, 12000);
   };
 
   browser.addEventListener("site:mode-ready", () => {
     if (navigating) return;
     ready = true;
-    browser.clearTimeout(timer);
   });
-  browser.addEventListener("site:mode-start", start);
+  browser.addEventListener("site:mode-start", () => {
+    if (!navigating) ready = false;
+  });
   browser.addEventListener("site:mode-failed", fallback);
   browser.addEventListener(
     "error",
@@ -60,5 +52,4 @@ export function installLabFallback(browser: Window = window) {
   browser.addEventListener("unhandledrejection", () => {
     if (!ready) fallback();
   });
-  start();
 }

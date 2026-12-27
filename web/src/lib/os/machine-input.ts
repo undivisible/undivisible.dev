@@ -32,5 +32,5 @@ export function coverVisible(opts: {
 }): boolean {
   if (opts.stage === "failed") return true;
   if (opts.skipped) return false;
-  return opts.stage !== "ready";
+  return opts.stage === "cold" || opts.stage === "loading";
 }

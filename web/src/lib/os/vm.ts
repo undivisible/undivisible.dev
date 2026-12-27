@@ -97,7 +97,6 @@ class VmManager {
   private controller: AbortController | null = null;
   private disposeEmulator: (() => void) | null = null;
   private keyboardCaptured = false;
-  private startupTimeout: ReturnType<typeof setTimeout> | undefined;
   private guestW = 1024;
   private guestH = 700;
   private serialLine = "";
@@ -145,17 +144,6 @@ class VmManager {
     this.controller = controller;
     const isCurrent = () =>
       this.controller === controller && !controller.signal.aborted;
-    this.startupTimeout = setTimeout(() => {
-      if (!isCurrent()) return;
-      this.stop();
-      this.emit({
-        message:
-          "Startup timed out. Stop the machine and try again, or use the simple version.",
-        percent: null,
-        ready: false,
-        stage: "failed",
-      });
-    }, 90_000);
 
     try {
       const libUrl = "/v86/libv86.mjs";
@@ -285,7 +273,6 @@ class VmManager {
             this.cursorSeeded = true;
             if (this.albumCommand) emulator.serial0_send(this.albumCommand);
             if (this.trackCommand) emulator.serial0_send(this.trackCommand);
-            clearTimeout(this.startupTimeout);
             this.emit({
               message: "ready",
               percent: 100,
@@ -346,8 +333,7 @@ class VmManager {
         },
         ready: () => {
           emulator.keyboard_set_enabled(this.keyboardCaptured);
-          // Downloaded and started — but keep `ready` false so the cover holds
-          // over the kernel boot log until the desktop signals @@desktop.
+          // Reveal the real kernel boot log. Input stays disabled until @@desktop.
           this.emit({
             message: "booting the machine",
             percent: 100,
@@ -374,8 +360,6 @@ class VmManager {
   stop(): void {
     this.controller?.abort();
     this.controller = null;
-    clearTimeout(this.startupTimeout);
-    this.startupTimeout = undefined;
     this.emulator?.keyboard_set_enabled(false);
     this.nexnet?.close();
     this.nexnet = null;

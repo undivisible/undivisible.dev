@@ -14,8 +14,7 @@ import { vm, type VmProgress } from "@/lib/os/vm";
  * is a program in there now — alpenwall holds a background surface the
  * compositor blits under everything else.
  *
- * The boot log is the kernel's own. The cover reports download and boot
- * progress until the desktop is ready; it can be skipped.
+ * The cover reports download progress, then reveals the kernel's own boot log.
  */
 export default function MachineRoot() {
   const screenRef = useRef<HTMLDivElement>(null);

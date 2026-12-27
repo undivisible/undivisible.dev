@@ -492,8 +492,7 @@
     color: var(--album-muted);
   }
   .machine-intro,
-  .machine-cover,
-  .machine-intro.is-light {
+  .machine-cover {
     background: var(--album-background);
   }
 }
@@ -874,50 +873,15 @@
   color: var(--album-on-accent);
   border-color: var(--album-accent);
 }
-.machine-boot-spinner {
-  @apply relative;
-  width: 28px;
-  height: 28px;
-  margin-bottom: 22px;
-  color: var(--album-accent);
-}
-.machine-boot-spinner > span {
-  @apply absolute;
-  width: 3px;
-  height: 8px;
-  top: 0;
-  left: 12px;
-  border-radius: 2px;
-  transform-origin: 1.5px 14px;
-  animation: boot-bars 1s linear infinite;
-}
-@keyframes boot-bars {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0.15;
-  }
-}
 @media (pointer: coarse), (max-width: 700px) {
   .machine-keyboard-hints {
     @apply hidden;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .machine-boot-spinner > span {
-    animation: none;
-    opacity: 0.5;
-  }
   .machine-keyboard-hints kbd {
     transition: none;
   }
-}
-
-.machine-boot-spinner > span {
-  background: currentColor;
-  transform: rotate(calc(var(--bar-index) * 45deg));
-  animation-delay: calc(var(--bar-index) * -0.125s);
 }
 
 /* Asymmetric bento: identity, current work, life, then four project tiles. */

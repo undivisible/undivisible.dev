@@ -40,24 +40,28 @@ function browserFor() {
   };
 }
 
-test("a slow lab returns to the static portfolio after twelve seconds", () => {
+test("a slow lab is not redirected just because time passes", () => {
   const b = browserFor();
-  b.advance(11999);
-  expect(b.visits).toEqual([]);
-  b.advance(1);
-  expect(b.visits).toEqual(["https://undivisible.dev/"]);
-  b.emit("site:mode-ready");
   b.advance(12000);
-  expect(b.visits).toEqual(["https://undivisible.dev/"]);
+  expect(b.visits).toEqual([]);
+  b.advance(90000);
+  expect(b.visits).toEqual([]);
+  b.advance(600000);
+  expect(b.visits).toEqual([]);
+  b.emit("site:mode-ready");
+  b.advance(600000);
+  expect(b.visits).toEqual([]);
 });
 
-test("ready cancels fallback and restarting the lab rearms it", () => {
+test("restarting waits without a deadline but still handles real startup errors", () => {
   const b = browserFor();
   b.emit("site:mode-ready");
-  b.advance(20000);
+  b.emit("error", { target: b.browser });
   expect(b.visits).toEqual([]);
   b.emit("site:mode-start");
-  b.advance(12000);
+  b.advance(600000);
+  expect(b.visits).toEqual([]);
+  b.emit("error", { target: b.browser });
   expect(b.visits).toEqual(["https://undivisible.dev/"]);
 });
 
