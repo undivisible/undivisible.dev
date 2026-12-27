@@ -12,6 +12,8 @@ out-tsc
 .expo
 .expo-shared
 next-env.d.ts
+/target/
+web/.wrangler/
 
 # dependencies
 node_modules

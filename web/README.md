@@ -4,14 +4,14 @@ Moonshine, React 19, UnoCSS and Bun prerender the site to static HTML.
 
 - `/` — the canonical portfolio. Semantic content is prerendered; the ASCII wordmark and field enhance it after hydration. JavaScript-disabled visitors still see the page.
 - `/main/` and `/simple/` — permanent redirects to `/`.
-- `/lab/` — the full-screen Alpenglow browser desktop. Startup errors or 12 seconds without readiness return to the portfolio.
+- `/lab/` — the full-screen Alpenglow browser desktop. Startup has no time limit; actual startup errors return to the portfolio.
 - `/agent` — direct links to the public Markdown snapshots.
 
 Only required first-party application assets trigger the lab's resource-error fallback; blocked analytics and optional album theming are ignored.
 
-`NEXT_PUBLIC_LASTFM_USERNAME` and `NEXT_PUBLIC_LASTFM_API_KEY` in the repository-root `.env` enable live album-art colors. The browser refreshes every minute and on returning to the tab; the latest scrobbled album is used when playback is inactive. Album colors theme the portfolio, host controls and guest framebuffer palette. Track title, artist and listening/last-played status appear under the name and in the native guest card. The portfolio keeps its accessible name in semantic HTML and paints a high-contrast block wordmark into the ASCII field; desktop also composites page text into the field, while touch layouts keep body copy, links and projects as crisp DOM text. Coarse-pointer tablet layouts use stronger ASCII contrast and opaque text backplates, and full-width CJK glyphs advance by two cells wherever text is composed into the grid. The view fails open to its prerendered content if JavaScript, fonts or canvas rendering stalls. The portfolio places live HKG/KUL, MEL, NYC and TYO clocks plus a visitor-local row under the wordmark, with Hong Kong weather, clock links, wheel scrubbing and the current-status article. New York uses its IANA timezone so daylight-saving changes follow the selected date. Music and palette changes fade in; reduced-motion browsers skip web transitions. The OS shows live keycaps for Esc, Tab and Ctrl+C and a boot-only bars indicator; the original desktop wallpaper geometry stays intact. Window close controls have a shared 32×28 target that takes precedence over titlebar dragging. Music/artwork failures retain the last usable colors.
+The browser reads selected playback from `/api/now-playing` every 15 seconds and on returning to the tab. The Worker prefers recent Mac-published Apple Music, then Spotify currently playing, then Spotify last played; stale playing status expires and no static Last.fm snapshot is used. [Mac publisher, Worker secrets and Spotify setup](apple-music-setup.md) documents freshness windows and authorization. Album colors theme the portfolio, host controls and guest framebuffer palette. Track title, artist and listening/last-played status appear under the name and in the native guest card. The portfolio keeps its accessible name in semantic HTML and paints a high-contrast block wordmark into the ASCII field; desktop also composites page text into the field, while touch layouts keep body copy, links and projects as crisp DOM text. Coarse-pointer tablet layouts use stronger ASCII contrast and opaque text backplates, and full-width CJK glyphs advance by two cells wherever text is composed into the grid. The view fails open to its prerendered content if JavaScript, fonts or canvas rendering stalls. The portfolio places live HKG/KUL, MEL, NYC and TYO clocks plus a visitor-local row under the wordmark, with Hong Kong weather, clock links, wheel scrubbing and the current-status article. New York uses its IANA timezone so daylight-saving changes follow the selected date. Music and palette changes fade in; reduced-motion browsers skip web transitions. The OS shows live keycaps for Esc, Tab and Ctrl+C and a boot-only bars indicator; the original desktop wallpaper geometry stays intact. Window close controls have a shared 32×28 target that takes precedence over titlebar dragging. Music/artwork failures retain the last usable colors.
 
-Selected project copy is curated in `src/data/profile.ts`; the full portfolio is reviewed in root `projects.md`. The résumé sync scripts read the published `undivisible/undivisible/resume.md`. `RESUME_MARKDOWN_URL` can pin an approved source; a code-only release may preserve the exact current public résumé while a separate copy update remains pending. Public résumé, agent files and offline copies must all use that same approved content. Do not silently publish a local draft.
+Selected project copy is curated in `src/data/profile.ts`; the full portfolio is reviewed in root `projects.md`. The résumé source is `content/resume.md`; `RESUME_MARKDOWN_URL` can pin an approved override. The `/resume` page, résumé API and public Markdown use that source. After editing the copy or print layout, run `bun run sync:resume` and `bun run scripts/build-resume.ts --pdf` to regenerate `public/resume.pdf` with the orb's Chromium through `agent-browser`. The static build generates the matching responsive HTML page. Verify the PDF before publishing; generating these local files does not deploy them. Do not silently publish a local draft.
 
 ## Commands
 
@@ -71,9 +71,9 @@ the rendering page (`/og/render.html`), using the site's real `Ascii` component
 and local JetBrains Mono font: a 67×15 grid with 30px/42px regular text. Text is
 composed into background cells, not overlaid.
 
-Each render makes a fresh uncached Last.fm request, samples the returned cover
+Each render makes an uncached same-origin playback request, samples the selected cover
 with the site's album-palette extractor, and captures the completed static frame.
-The page's saved-snapshot fallback is disabled for OG. Unavailable live music or
+There is no saved-snapshot fallback. Unavailable music or
 artwork uses the renderer's deterministic default palette; a browser-rendering
 failure returns an uncached 503, never an old PNG. The fixed rendering destination
 does not accept caller-supplied URLs or palette overrides.
@@ -95,7 +95,7 @@ For a code-only release preserve the currently approved public Markdown snapshot
 and use `SITE_URL=https://undivisible.dev bun run scripts/build-static.ts`. A full
 content refresh remains `SITE_URL=https://undivisible.dev bun run build`.
 
-Build the OS host with `SITE_MODE=os SITE_URL=https://next.undivisible.dev bun run build`, then deploy it with `bunx wrangler deploy --config wrangler.jsonc`. Supply the existing public Last.fm build key to retain live music updates. Validate sign-in,
+Build the OS host with `SITE_MODE=os SITE_URL=https://next.undivisible.dev bun run build`, then deploy it with `bunx wrangler deploy --config wrangler.jsonc`. Music credentials stay in the Worker's secrets, not the build. Validate sign-in,
 posting and passkeys there before approving authentication changes for production.
 
 Production: prepare the static output, then `bunx wrangler deploy --config wrangler.production.jsonc`. Rebuild the native desktop and initramfs when their inputs change. Roll back with `bunx wrangler rollback <previous-version-id> --config wrangler.production.jsonc`.
