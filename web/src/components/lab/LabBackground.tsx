@@ -6,15 +6,15 @@ import { LabAurora } from "@/components/lab/LabAurora";
 import { Light } from "@/components/Light";
 import { useSiteVisualEffects } from "@/hooks/use-site-visual-effects";
 import type { HongKongDayTheme } from "@/lib/useHongKongDayTheme";
-import { useLastFmVisualData } from "@/lib/useLastFmVisualData";
+import { useMusicVisualData } from "@/lib/useMusicVisualData";
 
 /**
  * The part of the site that stays the same in every layout study: the sky
- * shader keyed to the time of day and the weather, with the Last.fm ASCII
+ * shader keyed to the time of day and the weather, with the music-themed ASCII
  * field over it, coloured by whatever is playing.
  */
 export function LabBackground({ dayTheme }: { dayTheme: HongKongDayTheme }) {
-  const { track, colors, ready, lastFmUsername } = useLastFmVisualData();
+  const { track, colors, ready } = useMusicVisualData();
   const visualEffects = useSiteVisualEffects();
 
   // With no album art sampled yet the field's palette is a grey ramp, which
@@ -54,12 +54,7 @@ export function LabBackground({ dayTheme }: { dayTheme: HongKongDayTheme }) {
       />
       <div className="pointer-events-none fixed inset-0 z-[1] overflow-hidden">
         {visualEffects ? (
-          <Ascii
-            colors={fieldColors}
-            track={track}
-            ready={ready}
-            lastFmUsername={lastFmUsername}
-          />
+          <Ascii colors={fieldColors} track={track} ready={ready} />
         ) : (
           <div
             aria-hidden
@@ -73,4 +68,4 @@ export function LabBackground({ dayTheme }: { dayTheme: HongKongDayTheme }) {
 }
 
 /** Colours sampled from the current album art, for accent use in a layout. */
-export { useLastFmVisualData };
+export { useMusicVisualData };

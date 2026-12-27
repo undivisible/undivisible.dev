@@ -2,7 +2,7 @@ import {
   deriveAlbumPalette,
   extractColorsFromCanvasImage,
 } from "../lib/album-theme";
-import { fetchLastFmRecent } from "../lib/lastfmClient";
+import { fetchMusicRecent } from "../lib/music-client";
 
 let currentArt = "";
 let refreshing = false;
@@ -11,11 +11,11 @@ async function refresh() {
   if (refreshing || document.hidden) return;
   refreshing = true;
   try {
-    const { track } = await fetchLastFmRecent();
+    const { track } = await fetchMusicRecent();
+    const summary = document.querySelector<HTMLElement>(
+      "[data-listening-summary]",
+    );
     if (track) {
-      const summary = document.querySelector<HTMLElement>(
-        "[data-listening-summary]",
-      );
       const label = `${track.isNowPlaying ? "listening to" : "last played"} ${track.track} — ${track.artist}`;
       if (summary && summary.textContent !== label) {
         summary.hidden = false;
@@ -26,6 +26,15 @@ async function refresh() {
       document.documentElement.dataset.albumTrack = JSON.stringify(track);
       window.dispatchEvent(
         new CustomEvent("site:album-track", { detail: track }),
+      );
+    } else {
+      if (summary) {
+        summary.hidden = true;
+        summary.textContent = "";
+      }
+      delete document.documentElement.dataset.albumTrack;
+      window.dispatchEvent(
+        new CustomEvent("site:album-track", { detail: null }),
       );
     }
     const art = track?.albumArt;
@@ -74,5 +83,5 @@ async function refresh() {
 }
 
 void refresh();
-window.setInterval(() => void refresh(), 60000);
+window.setInterval(() => void refresh(), 15000);
 document.addEventListener("visibilitychange", () => void refresh());

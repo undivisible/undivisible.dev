@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { layoutAsciiText } from "@/lib/visuals/ascii-text";
 import { createAsciiShader } from "@/lib/visuals/ascii-shader";
 import { personalAsciiGrid } from "@/components/ascii-content";
-import type { TrackInfo } from "@/lib/useLastFmVisualData";
+import type { TrackInfo } from "@/lib/useMusicVisualData";
 
 type ShapeType = "circle" | "triangle" | "square";
 
@@ -147,7 +147,6 @@ export default function Ascii({
   colors = DEFAULT_COLORS,
   track = null,
   ready = false,
-  lastFmUsername = "undivisible",
   view = "home",
   onViewChange,
   staticFrame = false,
@@ -155,7 +154,6 @@ export default function Ascii({
   colors?: string[];
   track?: TrackInfo | null;
   ready?: boolean;
-  lastFmUsername?: string;
   view?: LandingView;
   onViewChange?: (view: LandingView) => void;
   staticFrame?: boolean;
@@ -712,11 +710,8 @@ export default function Ascii({
           if (titleCells.has(cellIndex)) continue;
           const owner = contentOwners.get(cellIndex) ?? cellIndex;
           const sourceChar = contentGlyphs.get(owner);
-          let contentChar =
-            landing && sourceChar !== undefined && /\s/.test(sourceChar)
-              ? undefined
-              : sourceChar;
-          if (landing && contentChar !== undefined) {
+          let contentChar = sourceChar;
+          if (landing && contentChar !== undefined && !/\s/.test(contentChar)) {
             const number = numberCells.get(owner);
             const identity = number?.firstCell ?? owner;
             if (!contentScatter.has(identity))
@@ -1043,7 +1038,11 @@ export default function Ascii({
             </div>
           ) : null}
           <a
-            href={`https://www.last.fm/user/${encodeURIComponent(lastFmUsername)}`}
+            href={
+              track.source === "apple"
+                ? "https://music.apple.com/"
+                : "https://open.spotify.com/"
+            }
             target="_blank"
             rel="noreferrer"
             className="mt-1 inline-block text-[10px] uppercase tracking-[0.22em] underline decoration-dotted underline-offset-4 transition-opacity duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:opacity-90"

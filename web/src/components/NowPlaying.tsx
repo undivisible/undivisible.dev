@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { LastFmTrackNormalized } from "../lib/lastfmClient";
-
-const profileUrl = `https://www.last.fm/user/${encodeURIComponent(process.env.NEXT_PUBLIC_LASTFM_USERNAME ?? "undivisible")}`;
+import type { MusicTrack } from "../lib/music-client";
 
 function safeUrl(value: string): string | undefined {
   try {
@@ -73,7 +71,7 @@ function AlbumPreview({ art }: { art: string }) {
 }
 
 export default function NowPlaying({ className = "" }: { className?: string }) {
-  const [track, setTrack] = useState<LastFmTrackNormalized | null>(null);
+  const [track, setTrack] = useState<MusicTrack | null>(null);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -81,7 +79,7 @@ export default function NowPlaying({ className = "" }: { className?: string }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let frame = 0;
     const receive = (event?: Event) => {
-      let next: LastFmTrackNormalized | undefined;
+      let next: MusicTrack | null | undefined;
       try {
         next =
           event instanceof CustomEvent
@@ -90,11 +88,15 @@ export default function NowPlaying({ className = "" }: { className?: string }) {
       } catch {
         return;
       }
-      if (
-        !next ||
-        typeof next.track !== "string" ||
-        typeof next.artist !== "string"
-      )
+      if (!next) {
+        current = "";
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        setVisible(false);
+        setTrack(null);
+        return;
+      }
+      if (typeof next.track !== "string" || typeof next.artist !== "string")
         return;
       const identity = JSON.stringify(next);
       if (identity === current) return;
@@ -139,11 +141,16 @@ export default function NowPlaying({ className = "" }: { className?: string }) {
       <div className="now-playing-copy">
         <a
           className="now-playing-status"
-          href={profileUrl}
+          href={
+            track.source === "apple"
+              ? "https://music.apple.com/"
+              : "https://open.spotify.com/"
+          }
           target="_blank"
           rel="noreferrer"
         >
-          {track.isNowPlaying ? "listening to" : "last played"}
+          {track.isNowPlaying ? "listening to" : "last played"} ·{" "}
+          {track.source === "apple" ? "Apple Music" : "Spotify"}
         </a>
         <a
           className="now-playing-song"

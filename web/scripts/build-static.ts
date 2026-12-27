@@ -25,8 +25,6 @@ const assetsDir = join(outDir, "assets");
 const moonshineDir = join(projectDir, ".moonshine");
 
 const PUBLIC_ENV = [
-  "NEXT_PUBLIC_LASTFM_API_KEY",
-  "NEXT_PUBLIC_LASTFM_USERNAME",
   "NEXT_PUBLIC_NEXNET_GATEWAY_URL",
   "NEXT_PUBLIC_NEXNET_CHAIN_URL",
   "NEXT_PUBLIC_NEXNET_CHAIN_GENESIS",

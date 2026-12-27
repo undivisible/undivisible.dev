@@ -9,12 +9,17 @@
   "vars": {
     "NEXNET_ORIGIN": "https://undivisible.dev",
     "NEXNET_ENABLED": "true",
+    "MUSIC_SITE_ORIGIN": "https://undivisible.dev",
   },
   "durable_objects": {
-    "bindings": [{ "name": "NEXNET", "class_name": "NexnetNetwork" }],
+    "bindings": [
+      { "name": "NEXNET", "class_name": "NexnetNetwork" },
+      { "name": "MUSIC", "class_name": "MusicBridge" },
+    ],
   },
   "migrations": [
     { "tag": "nexnet-v1", "new_sqlite_classes": ["NexnetNetwork"] },
+    { "tag": "music-v1", "new_sqlite_classes": ["MusicBridge"] },
   ],
   "routes": [
     { "pattern": "undivisible.dev/*", "zone_name": "undivisible.dev" },
@@ -22,7 +27,14 @@
   "assets": {
     "directory": "./out",
     "binding": "ASSETS",
-    "run_worker_first": ["/v1/*", "/og/home.png", "/api/profile/*"],
+    "run_worker_first": [
+      "/v1/*",
+      "/og/home.png",
+      "/api/profile/*",
+      "/api/now-playing",
+      "/api/now-playing/*",
+      "/api/music/*",
+    ],
     "not_found_handling": "404-page",
   },
 }

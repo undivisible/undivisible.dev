@@ -7,11 +7,13 @@ import { Challenges } from "./nexnet/challenges";
 import { boundedRequest } from "./nexnet/request";
 import { renderOgImage } from "./og";
 import { handleProfile } from "./profile";
+import { createMusicHandler, type MusicEnv } from "./music";
 
-type Env = {
+type Env = MusicEnv & {
   BROWSER: BrowserRun;
   ASSETS: Fetcher;
   NEXNET: DurableObjectNamespace;
+  MUSIC: DurableObjectNamespace;
   NEXNET_ORIGIN: string;
   NEXNET_ENABLED?: string;
   NEXNET_OWNER_IDENTITY?: string;
@@ -20,6 +22,20 @@ type Env = {
 type SocketAttachment = Omit<SocketData, "channels" | "timer"> & {
   channels: string[];
 };
+
+/** Isolated single-writer storage for playback, artwork and private OAuth tokens. */
+export class MusicBridge extends DurableObject<Env> {
+  private readonly handle: (request: Request) => Promise<Response>;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.handle = createMusicHandler({ storage: ctx.storage, env });
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    return this.ctx.blockConcurrencyWhile(() => this.handle(request));
+  }
+}
 
 /** One coordinated personal network per site; preview and production are separate. */
 export class NexnetNetwork extends DurableObject<Env> {
@@ -135,6 +151,14 @@ export class NexnetNetwork extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (
+      path === "/api/now-playing" ||
+      path.startsWith("/api/now-playing/") ||
+      path.startsWith("/api/music/")
+    ) {
+      const id = env.MUSIC.idFromName("playback");
+      return env.MUSIC.get(id).fetch(request);
+    }
     if (path.startsWith("/api/profile/")) return handleProfile(request);
     if (path === "/og/home.png") return renderOgImage(request, env);
     if (path.startsWith("/v1/")) {

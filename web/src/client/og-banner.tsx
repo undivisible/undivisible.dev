@@ -1,9 +1,9 @@
 import { createRoot } from "react-dom/client";
 import Ascii from "@/components/Ascii";
 import { extractColorsFromCanvasImage } from "@/lib/album-theme";
-import { fetchLastFmRecent } from "@/lib/lastfmClient";
+import { fetchMusicRecent } from "@/lib/music-client";
 
-const { track } = await fetchLastFmRecent({ snapshotFallback: false });
+const { track } = await fetchMusicRecent();
 const image = new Image();
 image.crossOrigin = "anonymous";
 const loaded = await new Promise<boolean>((resolve) => {

@@ -40,7 +40,7 @@ import { organiseProjects } from "@/lib/organise-projects";
 import { fetchResumeMarkdownCached } from "@/lib/remote-markdown";
 import { clearSitePrintTarget, printSitePdf } from "@/lib/site-print";
 import { useHongKongDayTheme } from "@/lib/useHongKongDayTheme";
-import { useLastFmVisualData } from "@/lib/useLastFmVisualData";
+import { useMusicVisualData } from "@/lib/useMusicVisualData";
 
 const HomePrintRoot = dynamic(
   () =>
@@ -112,7 +112,7 @@ export default function LabAlmanac() {
   const dayTheme = useHongKongDayTheme();
   const now = useNowMarkdown();
   const hydrated = useHydrated();
-  const { track } = useLastFmVisualData();
+  const { track } = useMusicVisualData();
   const github = useLiveGithub();
   // The sky opens on the visitor's hour and travels to his.
   const arrivingFrom = useTimeArrival(dayTheme);
@@ -234,7 +234,7 @@ export default function LabAlmanac() {
 
       {printMounted ? (
         <div className="print-only print-layer-resume" aria-hidden>
-          <HomePrintRoot readme={readme} />
+          <HomePrintRoot />
         </div>
       ) : null}
 

@@ -1,20 +1,16 @@
 import { useEffect, useState } from "react";
 import { extractColorsFromCanvasImage } from "./album-theme";
 
-import { fetchLastFmRecent, type LastFmTrackNormalized } from "./lastfmClient";
+import { fetchMusicRecent, type MusicTrack } from "./music-client";
 
-export type TrackInfo = LastFmTrackNormalized;
+export type TrackInfo = MusicTrack;
 
 const DEFAULT_COLORS = ["#ffffff", "#cccccc", "#999999", "#666666", "#333333"];
 
 /**
- * Last.fm recent track + palette from album art.
- * Uses static export–friendly client fetch (Audioscrobbler allows CORS; art CDN sends `Access-Control-Allow-Origin: *`).
+ * Selected Apple Music/Spotify track + palette from the same-origin Worker.
  */
-export function useLastFmVisualData(enabled = true) {
-  const publicUsername =
-    process.env.NEXT_PUBLIC_LASTFM_USERNAME ?? "undivisible";
-
+export function useMusicVisualData(enabled = true) {
   const [track, setTrack] = useState<TrackInfo | null>(null);
   const [colors, setColors] = useState<string[]>(DEFAULT_COLORS);
   const [ready, setReady] = useState(false);
@@ -26,6 +22,7 @@ export function useLastFmVisualData(enabled = true) {
     }
 
     let cancelled = false;
+    let pending = false;
 
     const finish = () => {
       if (!cancelled) {
@@ -33,14 +30,17 @@ export function useLastFmVisualData(enabled = true) {
       }
     };
 
-    void (async () => {
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
       try {
-        const payload = await fetchLastFmRecent();
+        const payload = await fetchMusicRecent();
 
         if (cancelled) return;
 
         const raw = payload.track;
         if (!raw) {
+          setTrack(null);
           finish();
           return;
         }
@@ -54,6 +54,7 @@ export function useLastFmVisualData(enabled = true) {
           artistUrl: raw.artistUrl ?? "",
           playedAtLabel:
             typeof raw.playedAtLabel === "string" ? raw.playedAtLabel : null,
+          source: raw.source,
         };
 
         setTrack(nextTrack);
@@ -79,13 +80,20 @@ export function useLastFmVisualData(enabled = true) {
         img.src = artHref;
       } catch {
         finish();
+      } finally {
+        pending = false;
       }
-    })();
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 15_000);
+    document.addEventListener("visibilitychange", refresh);
 
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [enabled]);
 
-  return { track, colors, ready, lastFmUsername: publicUsername };
+  return { track, colors, ready };
 }

@@ -98,7 +98,8 @@
   };
   window.checkLandingReveal = (reduced = false) => {
     const settled = frames.filter((frame) => frame.state === "complete");
-    if (!settled.length || !settled.at(-1).text.startsWith("hi,i’mmaxcarter."))
+    const settledText = settled.at(-1)?.text.replace(/\s+/g, " ").trim();
+    if (!settled.length || !settledText?.startsWith("hi, i’m max carter."))
       throw new Error(
         "Real page copy did not resolve: " +
           JSON.stringify({
@@ -119,7 +120,7 @@
         throw new Error("Wrong reveal sequence: " + phases);
       const background = frames.filter((frame) => frame.state === "background");
       if (
-        background.some((frame) => frame.text.length) ||
+        background.some((frame) => frame.text.replace(/\s+/g, "").length) ||
         !background.some(
           (frame) =>
             frame.cells > settled[0].cells * 0.2 &&
